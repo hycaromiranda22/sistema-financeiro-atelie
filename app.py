@@ -8,12 +8,85 @@ from modulo_arthur_metas import ModuloArthurMetas
 from modulo_atelie_admin import ModuloAtelieAdmin, calcular_jornada_diaria
 
 # ==============================================================================
-# CONFIGURAÇÃO DA PÁGINA E CONEXÃO
+# CONFIGURAÇÃO DA PÁGINA E RESPONSIVIDADE MOBILE (CELULAR + COMPUTADOR)
 # ==============================================================================
 st.set_page_config(
-    page_title="Controle Financeiro - Ateliê & Casa",
+    page_title="Ateliê & Casa",
     page_icon="🧵",
     layout="wide",
+    initial_sidebar_state="collapsed",
+)
+
+st.markdown(
+    """
+    <style>
+    /* Ajustes gerais e aproveitamento de tela no celular */
+    .block-container {
+        padding-top: 1.1rem !important;
+        padding-bottom: 3rem !important;
+        padding-left: 0.9rem !important;
+        padding-right: 0.9rem !important;
+        max-width: 1100px;
+    }
+
+    /* Evita zoom automático no iPhone/Android ao tocar em campos (font-size >= 16px) */
+    input, textarea, select, [data-baseweb="select"] > div {
+        font-size: 16px !important;
+        min-height: 44px !important;
+    }
+
+    /* Botões maiores e confortáveis para toque com o polegar */
+    .stButton > button, .stFormSubmitButton > button {
+        min-height: 48px !important;
+        font-size: 16px !important;
+        font-weight: 600 !important;
+        border-radius: 10px !important;
+    }
+
+    /* Menu superior estilo pílulas touch-friendly */
+    div[role="radiogroup"] {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 0.5rem;
+    }
+    div[role="radiogroup"] > label {
+        background-color: rgba(128, 128, 128, 0.12);
+        padding: 8px 12px !important;
+        border-radius: 20px !important;
+        border: 1px solid rgba(128, 128, 128, 0.25);
+        cursor: pointer;
+        margin-right: 0 !important;
+    }
+    div[role="radiogroup"] > label:has(input:checked) {
+        background-color: #1f6feb !important;
+        color: white !important;
+        border-color: #1f6feb !important;
+    }
+
+    /* Em telas de celular: organiza blocos de métricas em grade 2x2 */
+    @media (max-width: 768px) {
+        [data-testid="stHorizontalBlock"] {
+            flex-wrap: wrap !important;
+            gap: 0.5rem !important;
+        }
+        [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+            flex: 1 1 46% !important;
+            min-width: 46% !important;
+        }
+        [data-testid="stMetricValue"] {
+            font-size: 1.25rem !important;
+        }
+        h1 {
+            font-size: 1.55rem !important;
+        }
+        h2 {
+            font-size: 1.25rem !important;
+        }
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
 )
 
 SPREADSHEET_ID_PADRAO = "13q_Je6eANIiPB0zlR4UhLmH0SpO4QVTCv_W9pktnI30"
@@ -51,7 +124,7 @@ try:
     repo, mod_casa, mod_arthur, mod_atelie = conectar_sistema()
 except Exception as erro:
     st.error(f"Erro ao conectar com a planilha do Google Sheets: {erro}")
-    st.info("Verifique se os Secrets no Streamlit Cloud ou o arquivo 'credentials.json' estão configurados.")
+    st.info("Verifique os Secrets no Streamlit Cloud ou o arquivo 'credentials.json'.")
     st.stop()
 
 
@@ -71,57 +144,47 @@ def listar_meses_disponiveis(*dfs) -> list:
 
 
 # ==============================================================================
-# BARRA LATERAL: NAVEGAÇÃO E LOGIN DO ADMINISTRADOR
+# CABEÇALHO E NAVEGAÇÃO SUPERIOR (FUNCIONA DIRETO NO CELULAR SEM ABRIR MENU)
 # ==============================================================================
-st.sidebar.title("🧵 Ateliê & Casa")
-st.sidebar.caption("Gestão Financeira Base Zero")
-
 if "admin_autenticado" not in st.session_state:
     st.session_state.admin_autenticado = False
 
+col_titulo, col_refresh = st.columns([4, 1])
+with col_titulo:
+    st.title("🧵 Ateliê & Casa")
+with col_refresh:
+    if st.button("🔄 Atualizar", use_container_width=True):
+        st.rerun()
+
 paginas_publicas = [
-    "🏠 Casa & Orçamento",
-    "💳 Dívidas (AUVP)",
-    "👶 Fundo Arthur",
-    "🎯 Metas e Sonhos",
-    "✂️ Ateliê (Produção & Caixa)",
+    "🏠 Casa",
+    "💳 Dívidas",
+    "👶 Arthur",
+    "🎯 Metas",
+    "✂️ Ateliê",
 ]
 
 paginas_admin = [
-    "🔐 Admin: Ponto & Fechamento",
-    "⚙️ Admin: Regras, Equipe & Meses",
+    "⏱️ Ponto & Fecho",
+    "⚙️ Admin Geral",
 ]
 
 opcoes_menu = paginas_publicas + (paginas_admin if st.session_state.admin_autenticado else [])
-pagina_selecionada = st.sidebar.radio("Navegação", opcoes_menu)
+pagina_selecionada = st.radio(
+    "Navegação",
+    opcoes_menu,
+    horizontal=True,
+    label_visibility="collapsed",
+)
 
-st.sidebar.divider()
-if st.sidebar.button("🔄 Atualizar Dados da Planilha", use_container_width=True):
-    st.rerun()
-
-st.sidebar.divider()
-with st.sidebar.expander("🔐 Acesso Administrador", expanded=not st.session_state.admin_autenticado):
-    if not st.session_state.admin_autenticado:
-        senha_digitada = st.text_input("Senha do Administrador", type="password")
-        if st.button("Entrar como Admin", use_container_width=True):
-            senha_correta = str(obter_segredo("ADMIN_PASSWORD", SENHA_ADMIN_PADRAO))
-            if senha_digitada == senha_correta:
-                st.session_state.admin_autenticado = True
-                st.rerun()
-            else:
-                st.error("Senha incorreta.")
-    else:
-        st.success("Modo Administrador Ativo")
-        if st.button("Sair do Modo Admin", use_container_width=True):
-            st.session_state.admin_autenticado = False
-            st.rerun()
+st.divider()
 
 
 # ==============================================================================
 # PÁGINA 1: CASA & ORÇAMENTO (RATEIO PROPORCIONAL + LANÇAMENTOS)
 # ==============================================================================
-if pagina_selecionada == "🏠 Casa & Orçamento":
-    st.header("🏠 Casa & Orçamento Base Zero")
+if pagina_selecionada == "🏠 Casa":
+    st.subheader("🏠 Casa & Orçamento Base Zero")
 
     df_casa = repo.ler_aba_df("Lancamentos_Casa")
     meses_disponiveis = listar_meses_disponiveis(df_casa)
@@ -147,63 +210,67 @@ if pagina_selecionada == "🏠 Casa & Orçamento":
     col3.metric("Entradas no Mês", formatar_brl(total_entradas))
     col4.metric("Saídas no Mês", formatar_brl(total_saidas), f"Saldo: {formatar_brl(total_entradas - total_saidas)}")
 
-    st.divider()
-    st.subheader("Novo Lançamento da Casa")
-    with st.form("form_lancamento_casa", clear_on_submit=True):
-        c1, c2, c3 = st.columns(3)
-        data_mov = c1.date_input("Data", value=date.today())
-        movimento = c2.selectbox("Movimento", ["Saída", "Entrada"])
-        titular = c3.selectbox("Titular", ["Casal", "Daynna", "Mateus", "Arthur"])
+    with st.expander("➕ Novo Lançamento da Casa", expanded=True):
+        with st.form("form_lancamento_casa", clear_on_submit=True):
+            c1, c2 = st.columns(2)
+            data_mov = c1.date_input("Data", value=date.today())
+            movimento = c2.selectbox("Movimento", ["Saída", "Entrada"])
 
-        c4, c5, c6 = st.columns(3)
-        descricao = c4.text_input("Descrição", placeholder="Ex: Supermercado, Luz, Salário...")
-        categoria = c5.selectbox(
-            "Categoria",
-            [
-                "Alimentação / Mercado",
-                "Moradia (Aluguel/Água/Luz/Net)",
-                "Transporte",
-                "Saúde / Farmácia",
-                "Lazer / Passeios",
-                "Quitação de Dívidas",
-                "Salário / Pró-labore",
-                "Renda Extra",
-                "Outros",
-            ],
-        )
-        tipo_orcamento = c6.selectbox("Tipo de Orçamento", ["Essencial", "Dívida", "Lazer", "Renda"])
+            c3, c4 = st.columns(2)
+            titular = c3.selectbox("Titular", ["Casal", "Daynna", "Mateus", "Arthur"])
+            valor_cheio = c4.number_input("Valor Total (R$)", min_value=0.01, step=10.0, format="%.2f")
 
-        c7, c8, c9, c10 = st.columns(4)
-        forma_pgto = c7.selectbox("Forma de Pagamento", ["Débito / Pix / Dinheiro", "Crédito", "Anotado (Fiado)"])
-        valor_cheio = c8.number_input("Valor Total (R$)", min_value=0.01, step=10.0, format="%.2f")
-        parcela_atual = c9.number_input("Parcela Atual", min_value=1, value=1, step=1)
-        total_parcelas = c10.number_input("Total de Parcelas", min_value=1, value=1, step=1)
+            descricao = st.text_input("Descrição", placeholder="Ex: Supermercado, Luz, Salário...")
 
-        status_pgto = st.selectbox("Status", ["Pago", "Pendente", "Recebido"])
-        enviado = st.form_submit_button("💾 Salvar Lançamento na Planilha", use_container_width=True)
+            c5, c6 = st.columns(2)
+            categoria = c5.selectbox(
+                "Categoria",
+                [
+                    "Alimentação / Mercado",
+                    "Moradia (Aluguel/Água/Luz/Net)",
+                    "Transporte",
+                    "Saúde / Farmácia",
+                    "Lazer / Passeios",
+                    "Quitação de Dívidas",
+                    "Salário / Pró-labore",
+                    "Renda Extra",
+                    "Outros",
+                ],
+            )
+            tipo_orcamento = c6.selectbox("Tipo de Orçamento", ["Essencial", "Dívida", "Lazer", "Renda"])
 
-        if enviado:
-            if not descricao.strip():
-                st.warning("Informe uma descrição para o lançamento.")
-            else:
-                try:
-                    novo_id = mod_casa.lancar_movimento_casa(
-                        data_mov=data_mov,
-                        movimento=movimento,
-                        descricao=descricao.strip(),
-                        categoria=categoria,
-                        tipo_orcamento=tipo_orcamento,
-                        titular=titular,
-                        forma_pagamento=forma_pgto,
-                        valor_cheio=valor_cheio,
-                        parcela_atual=int(parcela_atual),
-                        total_parcelas=int(total_parcelas),
-                        status=status_pgto,
-                    )
-                    st.success(f"Lançamento {novo_id} salvo com sucesso!")
-                    st.rerun()
-                except Exception as e:
-                    st.error(f"Não foi possível salvar: {e}")
+            c7, c8 = st.columns(2)
+            forma_pgto = c7.selectbox("Forma de Pagamento", ["Débito / Pix / Dinheiro", "Crédito", "Anotado (Fiado)"])
+            status_pgto = c8.selectbox("Status", ["Pago", "Pendente", "Recebido"])
+
+            c9, c10 = st.columns(2)
+            parcela_atual = c9.number_input("Parcela Atual", min_value=1, value=1, step=1)
+            total_parcelas = c10.number_input("Total de Parcelas", min_value=1, value=1, step=1)
+
+            enviado = st.form_submit_button("💾 Salvar Lançamento", type="primary", use_container_width=True)
+
+            if enviado:
+                if not descricao.strip():
+                    st.warning("Informe uma descrição para o lançamento.")
+                else:
+                    try:
+                        novo_id = mod_casa.lancar_movimento_casa(
+                            data_mov=data_mov,
+                            movimento=movimento,
+                            descricao=descricao.strip(),
+                            categoria=categoria,
+                            tipo_orcamento=tipo_orcamento,
+                            titular=titular,
+                            forma_pagamento=forma_pgto,
+                            valor_cheio=valor_cheio,
+                            parcela_atual=int(parcela_atual),
+                            total_parcelas=int(total_parcelas),
+                            status=status_pgto,
+                        )
+                        st.success(f"Lançamento {novo_id} salvo!")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Não foi possível salvar: {e}")
 
     st.subheader(f"Extrato de {mes_sel}")
     if not df_casa.empty:
@@ -211,7 +278,18 @@ if pagina_selecionada == "🏠 Casa & Orçamento":
         if df_exibir.empty:
             st.info("Nenhum lançamento encontrado para este mês.")
         else:
-            st.dataframe(df_exibir, use_container_width=True, hide_index=True)
+            for _, r in df_exibir.iloc[::-1].iterrows():
+                icone = "🟢" if r.get("Movimento") == "Entrada" else "🔴"
+                with st.container(border=True):
+                    l1, l2 = st.columns([3, 2])
+                    l1.markdown(f"{icone} **{r.get('Descricao', '')}**")
+                    l2.markdown(f"**{r.get('Valor_Parcela', '')}**")
+                    st.caption(
+                        f"{r.get('Data', '')} • {r.get('Titular', '')} • {r.get('Categoria', '')} • "
+                        f"{r.get('Forma_Pagamento', '')} ({r.get('Parcela_Atual', '1')}/{r.get('Total_Parcelas', '1')})"
+                    )
+            with st.expander("📊 Ver tabela completa (planilha)"):
+                st.dataframe(df_exibir, use_container_width=True, hide_index=True)
     else:
         st.info("Nenhum lançamento cadastrado ainda.")
 
@@ -219,8 +297,8 @@ if pagina_selecionada == "🏠 Casa & Orçamento":
 # ==============================================================================
 # PÁGINA 2: DÍVIDAS (METODOLOGIA AUVP - CADASTRO DO ZERO E BAIXA)
 # ==============================================================================
-elif pagina_selecionada == "💳 Dívidas (AUVP)":
-    st.header("💳 Controle de Dívidas (Ordem de Prioridade AUVP)")
+elif pagina_selecionada == "💳 Dívidas":
+    st.subheader("💳 Dívidas (Prioridade AUVP)")
 
     df_div = repo.ler_aba_df("Controle_Dividas")
     saldo_total_dividas = 0.0
@@ -232,28 +310,41 @@ elif pagina_selecionada == "💳 Dívidas (AUVP)":
         parcela_mensal_total = sum(parse_brl_float(x) for x in ativas["Valor_Parcela"])
 
     m1, m2, m3 = st.columns(3)
-    m1.metric("Saldo Devedor Total (Ativas)", formatar_brl(saldo_total_dividas))
-    m2.metric("Comprometimento Mensal", formatar_brl(parcela_mensal_total))
+    m1.metric("Saldo Devedor Total", formatar_brl(saldo_total_dividas))
+    m2.metric("Parcelas no Mês", formatar_brl(parcela_mensal_total))
     m3.metric("Dívidas Ativas", len(df_div[df_div["Status"] == "Ativa"]) if not df_div.empty else 0)
 
-    tab_lista, tab_nova, tab_pagar = st.tabs(["📋 Lista de Dívidas", "➕ Cadastrar Nova Dívida", "✅ Registrar Pagamento"])
+    tab_lista, tab_nova, tab_pagar = st.tabs(["📋 Ativas", "➕ Cadastrar", "✅ Dar Baixa"])
 
     with tab_lista:
         if df_div.empty:
-            st.info("Nenhuma dívida cadastrada ainda. Use a aba 'Cadastrar Nova Dívida' para começar do zero.")
+            st.info("Nenhuma dívida cadastrada ainda. Use a aba 'Cadastrar' para começar do zero.")
         else:
             df_ord = df_div.sort_values(["Status", "Onda_Prioridade_AUVP"])
-            st.dataframe(df_ord, use_container_width=True, hide_index=True)
+            for _, r in df_ord.iterrows():
+                badge = "🟠 Ativa" if r.get("Status") == "Ativa" else "✅ Quitada"
+                with st.container(border=True):
+                    d1, d2 = st.columns([3, 2])
+                    d1.markdown(f"**{r.get('Credor', '')} — {r.get('Descricao', '')}**")
+                    d2.markdown(f"Saldo: **{r.get('Saldo_Devedor', '')}**")
+                    st.caption(
+                        f"{badge} • {r.get('Titular', '')} • {r.get('Onda_Prioridade_AUVP', '')} • "
+                        f"Parcela: {r.get('Valor_Parcela', '')} ({r.get('Parcelas_Pagas', '0')}/{r.get('Total_Parcelas', '1')}) • "
+                        f"{r.get('Forma_Pagamento', '')}"
+                    )
+            with st.expander("📊 Ver tabela completa"):
+                st.dataframe(df_ord, use_container_width=True, hide_index=True)
 
     with tab_nova:
         with st.form("form_nova_divida", clear_on_submit=True):
-            c1, c2, c3 = st.columns(3)
+            c1, c2 = st.columns(2)
             titular_d = c1.selectbox("Titular da Dívida", ["Daynna", "Mateus", "Casal", "Arthur"])
-            credor = c2.text_input("Credor (Banco, Loja ou Pessoa)", placeholder="Ex: Nubank, Mercado, Tia...")
-            descricao_d = c3.text_input("Descrição", placeholder="Ex: Cartão, Compras do mês...")
+            credor = c2.text_input("Credor", placeholder="Ex: Nubank, Mercado, Tia...")
 
-            c4, c5, c6 = st.columns(3)
-            onda = c4.selectbox(
+            descricao_d = st.text_input("Descrição", placeholder="Ex: Cartão, Compras do mês...")
+
+            c3, c4 = st.columns(2)
+            onda = c3.selectbox(
                 "Prioridade AUVP",
                 [
                     "1 - Juros / Fiado / Urgente",
@@ -261,19 +352,21 @@ elif pagina_selecionada == "💳 Dívidas (AUVP)":
                     "3 - Dívida Familiar",
                 ],
             )
-            forma_pgto_d = c5.selectbox(
+            forma_pgto_d = c4.selectbox(
                 "Forma de Pagamento",
                 ["Débito / Pix / Dinheiro", "Crédito", "Anotado (Fiado)"],
             )
-            cobra_juros = c6.selectbox("Cobra Juros?", ["Sim", "Não"])
 
-            c7, c8, c9 = st.columns(3)
-            valor_parc = c7.number_input("Valor da Parcela (R$)", min_value=0.01, step=10.0, format="%.2f")
-            parc_pagas = c8.number_input("Parcelas Já Pagas", min_value=0, value=0, step=1)
-            tot_parc = c9.number_input("Total de Parcelas", min_value=1, value=1, step=1)
+            c5, c6 = st.columns(2)
+            cobra_juros = c5.selectbox("Cobra Juros?", ["Sim", "Não"])
+            valor_parc = c6.number_input("Valor da Parcela (R$)", min_value=0.01, step=10.0, format="%.2f")
+
+            c7, c8 = st.columns(2)
+            parc_pagas = c7.number_input("Parcelas Já Pagas", min_value=0, value=0, step=1)
+            tot_parc = c8.number_input("Total de Parcelas", min_value=1, value=1, step=1)
 
             obs_d = st.text_input("Observação (opcional)")
-            salvar_d = st.form_submit_button("💾 Cadastrar Dívida", use_container_width=True)
+            salvar_d = st.form_submit_button("💾 Cadastrar Dívida", type="primary", use_container_width=True)
 
             if salvar_d:
                 if not credor.strip() or not descricao_d.strip():
@@ -292,7 +385,7 @@ elif pagina_selecionada == "💳 Dívidas (AUVP)":
                             total_parcelas=int(tot_parc),
                             observacao=obs_d.strip(),
                         )
-                        st.success(f"Dívida {div_id} cadastrada com sucesso!")
+                        st.success(f"Dívida {div_id} cadastrada!")
                         st.rerun()
                     except Exception as e:
                         st.error(f"Erro ao salvar dívida: {e}")
@@ -308,14 +401,14 @@ elif pagina_selecionada == "💳 Dívidas (AUVP)":
             }
             with st.form("form_pagar_divida"):
                 escolha = st.selectbox("Selecione a Dívida Paga", list(opcoes_div.keys()))
-                c1, c2, c3 = st.columns(3)
+                c1, c2 = st.columns(2)
                 data_pgto = c1.date_input("Data do Pagamento", value=date.today())
-                qtd_pagar = c2.number_input("Quantidade de Parcelas Pagas", min_value=1, value=1, step=1)
-                forma_override = c3.selectbox(
+                qtd_pagar = c2.number_input("Parcelas Pagas Agora", min_value=1, value=1, step=1)
+                forma_override = st.selectbox(
                     "Forma de Pagamento Usada",
                     ["Manter padrão da dívida", "Débito / Pix / Dinheiro", "Crédito", "Anotado (Fiado)"],
                 )
-                confirmar_pgto = st.form_submit_button("✅ Abater Parcela e Lançar na Casa", use_container_width=True)
+                confirmar_pgto = st.form_submit_button("✅ Abater Parcela e Lançar na Casa", type="primary", use_container_width=True)
 
                 if confirmar_pgto:
                     try:
@@ -327,7 +420,7 @@ elif pagina_selecionada == "💳 Dívidas (AUVP)":
                             qtd_parcelas_pagas_agora=int(qtd_pagar),
                             forma_pagamento_override=override,
                         )
-                        st.success(f"Baixa realizada! Gasto lançado na Casa sob o código {casa_id}.")
+                        st.success(f"Baixa realizada! Lançado na Casa ({casa_id}).")
                         st.rerun()
                     except Exception as e:
                         st.error(f"Erro ao registrar pagamento: {e}")
@@ -336,65 +429,65 @@ elif pagina_selecionada == "💳 Dívidas (AUVP)":
 # ==============================================================================
 # PÁGINA 3: FUNDO ARTHUR (PATRIMÔNIO BLINDADO + VÁLVULA DE EMERGÊNCIA)
 # ==============================================================================
-elif pagina_selecionada == "👶 Fundo Arthur":
-    st.header("👶 Fundo Arthur (Patrimônio Blindado)")
-    st.caption("Pensão e Bolsa Família ficam separados do orçamento da casa, rendendo CDI, com válvula de emergência controlada.")
+elif pagina_selecionada == "👶 Arthur":
+    st.subheader("👶 Fundo Arthur (Patrimônio Blindado)")
+    st.caption("Pensão e Bolsa Família separados do orçamento da casa, rendendo CDI.")
 
     resumo = mod_arthur.resumir_fundo_arthur()
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Saldo Atual (com CDI)", formatar_brl(resumo["saldo_atual_com_rendimento"]))
+    c1.metric("Saldo Atual (CDI)", formatar_brl(resumo["saldo_atual_com_rendimento"]))
     c2.metric("Total Depositado", formatar_brl(resumo["total_entradas"]))
-    c3.metric("Rendimentos Estimados", formatar_brl(resumo["total_rendimentos"]))
-    c4.metric("Usado na Válvula (Dívidas)", formatar_brl(resumo["total_resgates_valvula"]))
+    c3.metric("Rendimentos CDI", formatar_brl(resumo["total_rendimentos"]))
+    c4.metric("Usado na Válvula", formatar_brl(resumo["total_resgates_valvula"]))
 
-    st.divider()
-    with st.form("form_arthur", clear_on_submit=True):
-        st.subheader("Novo Movimento no Fundo Arthur")
-        col1, col2, col3, col4 = st.columns(4)
-        data_art = col1.date_input("Data", value=date.today())
-        tipo_art = col2.selectbox(
-            "Tipo de Movimento",
-            [
-                "Entrada (Pensão)",
-                "Entrada (Bolsa Família)",
-                "Entrada (Extra Arthur)",
-                "Resgate (Válvula Dívidas)",
-            ],
-        )
-        origem_art = col3.text_input("Origem / Destino", placeholder="Ex: Pensão mensal, Quitação dívida urgente...")
-        valor_art = col4.number_input("Valor (R$)", min_value=0.01, step=50.0, format="%.2f")
+    with st.expander("➕ Novo Movimento no Fundo Arthur", expanded=True):
+        with st.form("form_arthur", clear_on_submit=True):
+            col1, col2 = st.columns(2)
+            data_art = col1.date_input("Data", value=date.today())
+            valor_art = col2.number_input("Valor (R$)", min_value=0.01, step=50.0, format="%.2f")
 
-        if st.form_submit_button("💾 Registrar no Fundo Arthur", use_container_width=True):
-            if not origem_art.strip():
-                st.warning("Informe a origem ou destino do movimento.")
-            else:
-                try:
-                    art_id = mod_arthur.lancar_fundo_arthur(
-                        data_mov=data_art,
-                        tipo_movimento=tipo_art,
-                        origem_destino=origem_art.strip(),
-                        valor=valor_art,
-                    )
-                    st.success(f"Movimento {art_id} registrado!")
-                    st.rerun()
-                except Exception as e:
-                    st.error(f"Erro ao salvar: {e}")
+            tipo_art = st.selectbox(
+                "Tipo de Movimento",
+                [
+                    "Entrada (Pensão)",
+                    "Entrada (Bolsa Família)",
+                    "Entrada (Extra Arthur)",
+                    "Resgate (Válvula Dívidas)",
+                ],
+            )
+            origem_art = st.text_input("Origem / Destino", placeholder="Ex: Pensão mensal, Quitação dívida urgente...")
+
+            if st.form_submit_button("💾 Registrar no Fundo Arthur", type="primary", use_container_width=True):
+                if not origem_art.strip():
+                    st.warning("Informe a origem ou destino do movimento.")
+                else:
+                    try:
+                        art_id = mod_arthur.lancar_fundo_arthur(
+                            data_mov=data_art,
+                            tipo_movimento=tipo_art,
+                            origem_destino=origem_art.strip(),
+                            valor=valor_art,
+                        )
+                        st.success(f"Movimento {art_id} registrado!")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Erro ao salvar: {e}")
 
     if not resumo["evolucao_mensal"].empty:
-        st.subheader("Evolução Mensal com Rendimento CDI")
+        st.subheader("Evolução Mensal com CDI")
         st.dataframe(resumo["evolucao_mensal"], use_container_width=True, hide_index=True)
 
     df_art = repo.ler_aba_df("Fundo_Arthur")
     if not df_art.empty:
-        st.subheader("Histórico Completo de Lançamentos")
-        st.dataframe(df_art, use_container_width=True, hide_index=True)
+        with st.expander("📜 Histórico Completo de Lançamentos"):
+            st.dataframe(df_art, use_container_width=True, hide_index=True)
 
 
 # ==============================================================================
 # PÁGINA 4: METAS E SONHOS
 # ==============================================================================
-elif pagina_selecionada == "🎯 Metas e Sonhos":
-    st.header("🎯 Metas e Sonhos (Individuais e do Casal)")
+elif pagina_selecionada == "🎯 Metas":
+    st.subheader("🎯 Metas e Sonhos")
 
     df_metas = repo.ler_aba_df("Metas_e_Sonhos")
     if not df_metas.empty:
@@ -403,16 +496,13 @@ elif pagina_selecionada == "🎯 Metas e Sonhos":
             guardado = parse_brl_float(row.get("Valor_Guardado", 0))
             pct = min(1.0, guardado / alvo) if alvo > 0 else 0.0
             with st.container(border=True):
-                c1, c2, c3 = st.columns([3, 2, 2])
-                c1.markdown(f"**{row['ID']} — {row['Nome_Meta_Sonho']}** ({row['Titular']} | {row['Horizonte']})")
-                c2.write(f"Guardado: **{formatar_brl(guardado)}** de {formatar_brl(alvo)}")
-                c3.write(f"Prazo estimado: **{row.get('Meses_Restantes', '-')} meses**")
+                st.markdown(f"**{row['Nome_Meta_Sonho']}** ({row['Titular']})")
+                st.write(f"Guardado: **{formatar_brl(guardado)}** de {formatar_brl(alvo)} • Prazo: **{row.get('Meses_Restantes', '-')} meses**")
                 st.progress(pct)
     else:
         st.info("Nenhuma meta cadastrada ainda.")
 
-    st.divider()
-    tab_aporte, tab_nova_meta = st.tabs(["💰 Fazer Novo Aporte", "➕ Cadastrar Nova Meta / Sonho"])
+    tab_aporte, tab_nova_meta = st.tabs(["💰 Fazer Aporte", "➕ Nova Meta"])
 
     with tab_aporte:
         if df_metas.empty:
@@ -425,30 +515,31 @@ elif pagina_selecionada == "🎯 Metas e Sonhos":
             with st.form("form_aportar_meta", clear_on_submit=True):
                 meta_escolhida = st.selectbox("Escolha a Meta", list(opcoes_metas.keys()))
                 valor_dep = st.number_input("Valor do Aporte (R$)", min_value=1.0, step=25.0, format="%.2f")
-                if st.form_submit_button("💰 Adicionar Valor Guardado", use_container_width=True):
+                if st.form_submit_button("💰 Adicionar Valor Guardado", type="primary", use_container_width=True):
                     try:
                         novo_saldo = mod_arthur.aportar_meta_sonho(opcoes_metas[meta_escolhida], valor_dep)
-                        st.success(f"Aporte registrado! Novo saldo guardado: {formatar_brl(novo_saldo)}")
+                        st.success(f"Aporte registrado! Novo saldo: {formatar_brl(novo_saldo)}")
                         st.rerun()
                     except Exception as e:
                         st.error(f"Erro ao registrar aporte: {e}")
 
     with tab_nova_meta:
         with st.form("form_nova_meta", clear_on_submit=True):
-            c1, c2, c3 = st.columns(3)
+            c1, c2 = st.columns(2)
             titular_m = c1.selectbox("Titular", ["Casal", "Daynna", "Mateus", "Arthur"])
-            nome_m = c2.text_input("Nome da Meta / Sonho", placeholder="Ex: Reserva de Emergência, Viagem...")
-            horizonte_m = c3.selectbox(
+            horizonte_m = c2.selectbox(
                 "Horizonte",
                 ["Curto Prazo (até 1 ano)", "Médio Prazo (1 a 3 anos)", "Longo Prazo (+3 anos)"],
             )
+            nome_m = st.text_input("Nome da Meta / Sonho", placeholder="Ex: Reserva de Emergência, Viagem...")
 
-            c4, c5, c6 = st.columns(3)
-            alvo_m = c4.number_input("Valor Alvo (R$)", min_value=1.0, step=100.0, format="%.2f")
-            inicial_m = c5.number_input("Valor Já Guardado (R$)", min_value=0.0, value=0.0, step=50.0, format="%.2f")
-            aporte_m = c6.number_input("Aporte Mensal Planejado (R$)", min_value=0.0, value=100.0, step=25.0, format="%.2f")
+            c3, c4 = st.columns(2)
+            alvo_m = c3.number_input("Valor Alvo (R$)", min_value=1.0, step=100.0, format="%.2f")
+            inicial_m = c4.number_input("Já Guardado (R$)", min_value=0.0, value=0.0, step=50.0, format="%.2f")
 
-            if st.form_submit_button("💾 Salvar Nova Meta", use_container_width=True):
+            aporte_m = st.number_input("Aporte Mensal Planejado (R$)", min_value=0.0, value=100.0, step=25.0, format="%.2f")
+
+            if st.form_submit_button("💾 Salvar Nova Meta", type="primary", use_container_width=True):
                 if not nome_m.strip():
                     st.warning("Informe o nome da meta.")
                 else:
@@ -461,7 +552,7 @@ elif pagina_selecionada == "🎯 Metas e Sonhos":
                             valor_guardado=inicial_m,
                             aporte_mensal_planejado=aporte_m,
                         )
-                        st.success(f"Meta {m_id} criada com sucesso!")
+                        st.success(f"Meta {m_id} criada!")
                         st.rerun()
                     except Exception as e:
                         st.error(f"Erro ao salvar meta: {e}")
@@ -470,8 +561,8 @@ elif pagina_selecionada == "🎯 Metas e Sonhos":
 # ==============================================================================
 # PÁGINA 5: ATELIÊ (PRODUÇÃO & CAIXA OPERACIONAL)
 # ==============================================================================
-elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
-    st.header("✂️ Ateliê — Produção e Fluxo de Caixa")
+elif pagina_selecionada == "✂️ Ateliê":
+    st.subheader("✂️ Ateliê — Produção e Caixa")
 
     df_atl = repo.ler_aba_df("Atelie_Producao_Caixa")
     meses_atl = listar_meses_disponiveis(df_atl)
@@ -479,68 +570,82 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
 
     fecho = mod_atelie.calcular_fechamento_atelie(mes_atl)
     k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Faturamento Recebido", formatar_brl(fecho["faturamento_recebido"]))
+    k1.metric("Recebido", formatar_brl(fecho["faturamento_recebido"]))
     k2.metric("A Receber", formatar_brl(fecho["faturamento_a_receber"]))
-    k3.metric("Custos Fixos / Manutenção", formatar_brl(fecho["custos_fixos_manutencao"]))
-    k4.metric("Pró-labore Liberado (Horas)", formatar_brl(fecho["salario_liberado"]), f"{fecho['pct_meta_horas']}% da meta")
+    k3.metric("Custos Fixos", formatar_brl(fecho["custos_fixos_manutencao"]))
+    k4.metric("Pró-labore Liberado", formatar_brl(fecho["salario_liberado"]), f"{fecho['pct_meta_horas']}% horas")
 
-    st.divider()
-    with st.form("form_atelie", clear_on_submit=True):
-        st.subheader("Novo Lançamento do Ateliê")
-        c1, c2, c3, c4 = st.columns(4)
-        data_a = c1.date_input("Data", value=date.today())
-        mov_a = c2.selectbox("Movimento", ["Entrada", "Saída"])
-        cat_a = c3.selectbox(
-            "Categoria / Serviço",
-            ["Facção / Lote", "Conserto / Ajuste", "Sob Medida", "Despesa Fixa / Manutenção", "Insumos / Aviamentos"],
-        )
-        cliente_a = c4.text_input("Contratante / Fornecedor", placeholder="Ex: Loja X, Cliente Maria...")
+    with st.expander("➕ Novo Lançamento do Ateliê", expanded=True):
+        with st.form("form_atelie", clear_on_submit=True):
+            c1, c2 = st.columns(2)
+            data_a = c1.date_input("Data", value=date.today())
+            mov_a = c2.selectbox("Movimento", ["Entrada", "Saída"])
 
-        c5, c6, c7 = st.columns(3)
-        qtd_a = c5.number_input("Quantidade de Peças", min_value=1.0, value=1.0, step=1.0)
-        unit_a = c6.number_input("Valor Unitário (R$)", min_value=0.01, step=5.0, format="%.2f")
-        status_a = c7.selectbox("Status Pagamento", ["Recebido", "A Receber", "Pago", "Pendente"])
+            c3, c4 = st.columns(2)
+            cat_a = c3.selectbox(
+                "Categoria / Serviço",
+                ["Facção / Lote", "Conserto / Ajuste", "Sob Medida", "Despesa Fixa / Manutenção", "Insumos / Aviamentos"],
+            )
+            status_a = c4.selectbox("Status Pagamento", ["Recebido", "A Receber", "Pago", "Pendente"])
 
-        obs_a = st.text_input("Observação (opcional)")
-        if st.form_submit_button("💾 Registrar no Ateliê", use_container_width=True):
-            if not cliente_a.strip():
-                st.warning("Informe o contratante ou fornecedor.")
-            else:
-                try:
-                    atl_id = mod_atelie.lancar_atelie(
-                        data_mov=data_a,
-                        movimento=mov_a,
-                        categoria_servico=cat_a,
-                        contratante=cliente_a.strip(),
-                        qtd_pecas=qtd_a,
-                        valor_unitario=unit_a,
-                        status_pagamento=status_a,
-                        observacao=obs_a.strip(),
-                    )
-                    st.success(f"Registro {atl_id} salvo no Ateliê!")
-                    st.rerun()
-                except Exception as e:
-                    st.error(f"Erro ao salvar no Ateliê: {e}")
+            cliente_a = st.text_input("Contratante / Fornecedor", placeholder="Ex: Loja X, Cliente Maria...")
+
+            c5, c6 = st.columns(2)
+            qtd_a = c5.number_input("Qtd de Peças", min_value=1.0, value=1.0, step=1.0)
+            unit_a = c6.number_input("Valor Unitário (R$)", min_value=0.01, step=5.0, format="%.2f")
+
+            obs_a = st.text_input("Observação (opcional)")
+            if st.form_submit_button("💾 Registrar no Ateliê", type="primary", use_container_width=True):
+                if not cliente_a.strip():
+                    st.warning("Informe o contratante ou fornecedor.")
+                else:
+                    try:
+                        atl_id = mod_atelie.lancar_atelie(
+                            data_mov=data_a,
+                            movimento=mov_a,
+                            categoria_servico=cat_a,
+                            contratante=cliente_a.strip(),
+                            qtd_pecas=qtd_a,
+                            valor_unitario=unit_a,
+                            status_pagamento=status_a,
+                            observacao=obs_a.strip(),
+                        )
+                        st.success(f"Registro {atl_id} salvo!")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Erro ao salvar no Ateliê: {e}")
 
     if not df_atl.empty:
-        st.subheader(f"Movimentações do Ateliê em {mes_atl}")
-        st.dataframe(df_atl[df_atl["Mes_Ref"] == mes_atl], use_container_width=True, hide_index=True)
+        st.subheader(f"Movimentações em {mes_atl}")
+        df_atl_mes = df_atl[df_atl["Mes_Ref"] == mes_atl]
+        if df_atl_mes.empty:
+            st.info("Nenhuma movimentação no Ateliê neste mês.")
+        else:
+            for _, r in df_atl_mes.iloc[::-1].iterrows():
+                icone = "🟢" if r.get("Movimento") == "Entrada" else "🔴"
+                with st.container(border=True):
+                    a1, a2 = st.columns([3, 2])
+                    a1.markdown(f"{icone} **{r.get('Contratante_Cliente', '')}** ({r.get('Categoria_Servico', '')})")
+                    a2.markdown(f"**{r.get('Valor_Total', '')}** ({r.get('Status_Pagamento', '')})")
+                    st.caption(f"{r.get('Data', '')} • {r.get('Qtd_Pecas', '')} pç × {r.get('Valor_Unitario', '')}")
+            with st.expander("📊 Ver tabela completa"):
+                st.dataframe(df_atl_mes, use_container_width=True, hide_index=True)
 
 
 # ==============================================================================
 # PÁGINA 6 (ADMIN): PONTO DIÁRIO E FECHAMENTO SALARIAL
 # ==============================================================================
-elif pagina_selecionada == "🔐 Admin: Ponto & Fechamento":
-    st.header("🔐 Administração — Ponto Diário e Fechamento do Ateliê")
+elif pagina_selecionada == "⏱️ Ponto & Fecho":
+    st.subheader("⏱️ Ponto Diário & Fechamento (Admin)")
 
     df_equipe = repo.ler_aba_df("Admin_Equipe")
     df_ponto = repo.ler_aba_df("Admin_Ponto_Diario")
     nomes_colab = df_equipe["Nome"].tolist() if not df_equipe.empty else ["Daynna"]
 
     with st.container(border=True):
-        st.subheader("⏱️ Lançar Ponto Diário (Cálculo Automático)")
+        st.markdown("**Lançar Ponto Diário (4 Horários)**")
 
-        c1, c2, c3 = st.columns([2, 2, 2])
+        c1, c2 = st.columns(2)
         data_p = c1.date_input("Data do Ponto", value=date.today())
         colab_p = c2.selectbox("Colaborador", nomes_colab)
 
@@ -552,21 +657,22 @@ elif pagina_selecionada == "🔐 Admin: Ponto & Fechamento":
                 if meta_m > 0:
                     jornada_sugerida = round(meta_m / 22.0, 2)
 
-        jornada_dia = c3.number_input(
+        jornada_dia = st.number_input(
             "Jornada Diária Padrão (h)",
             min_value=1.0,
             max_value=12.0,
             value=jornada_sugerida,
             step=0.5,
-            help="Acima desta carga horária no dia, o excedente entra automaticamente como Hora Extra.",
         )
 
         teve_almoco = st.checkbox("Teve parada para almoço?", value=True)
 
         if teve_almoco:
-            h1, h2, h3, h4 = st.columns(4)
+            h1, h2 = st.columns(2)
             ent_p = h1.time_input("1. Entrada", value=time(8, 0), step=300)
             alm_sai_p = h2.time_input("2. Parada Almoço", value=time(11, 0), step=300)
+
+            h3, h4 = st.columns(2)
             alm_vol_p = h3.time_input("3. Volta Almoço", value=time(12, 0), step=300)
             sai_p = h4.time_input("4. Saída Final", value=time(17, 0), step=300)
         else:
@@ -576,7 +682,7 @@ elif pagina_selecionada == "🔐 Admin: Ponto & Fechamento":
             alm_sai_p = None
             alm_vol_p = None
 
-        obs_p = st.text_input("Observação do dia (opcional)", placeholder="Ex: Entrega de lote urgente, saída médica...")
+        obs_p = st.text_input("Observação do dia (opcional)", placeholder="Ex: Lote urgente...")
 
         preview_ok = False
         try:
@@ -590,10 +696,10 @@ elif pagina_selecionada == "🔐 Admin: Ponto & Fechamento":
             )
             preview_ok = True
             m1, m2, m3, m4 = st.columns(4)
-            m1.metric("Intervalo de Almoço", previa["almoco_hm"])
-            m2.metric("Total Trabalhado", previa["total_hm"], f"{previa['total_horas']:.2f} h")
-            m3.metric("Horas Normais", f"{previa['horas_normais']:.2f} h")
-            m4.metric("Horas Extras", f"{previa['horas_extras']:.2f} h")
+            m1.metric("Almoço", previa["almoco_hm"])
+            m2.metric("Total", previa["total_hm"], f"{previa['total_horas']:.2f} h")
+            m3.metric("Normais", f"{previa['horas_normais']:.2f} h")
+            m4.metric("Extras", f"{previa['horas_extras']:.2f} h")
         except ValueError as erro_hora:
             st.warning(str(erro_hora))
 
@@ -611,7 +717,7 @@ elif pagina_selecionada == "🔐 Admin: Ponto & Fechamento":
                     observacao=obs_p.strip(),
                 )
                 st.success(
-                    f"Ponto registrado! Total: {resumo_salvo['total_hm']} "
+                    f"Ponto salvo! Total: {resumo_salvo['total_hm']} "
                     f"({resumo_salvo['horas_normais']:.2f}h normais + {resumo_salvo['horas_extras']:.2f}h extras)."
                 )
                 st.rerun()
@@ -619,12 +725,12 @@ elif pagina_selecionada == "🔐 Admin: Ponto & Fechamento":
                 st.error(f"Erro ao lançar ponto: {e}")
 
     st.divider()
-    st.subheader("Simulador e Auditoria de Fechamento Mensal")
+    st.subheader("Apuração e Fechamento Mensal")
     meses_fecho = listar_meses_disponiveis(df_ponto)
-    c_m1, c_m2, c_m3 = st.columns(3)
+    c_m1, c_m2 = st.columns(2)
     mes_fecho = c_m1.selectbox("Mês para Apuração", meses_fecho)
     colab_fecho = c_m2.selectbox("Colaborador Apurado", nomes_colab)
-    reserva_ant = c_m3.number_input("Reserva do Ateliê Acumulada Anterior (R$)", min_value=0.0, value=0.0, step=100.0)
+    reserva_ant = st.number_input("Reserva do Ateliê Anterior (R$)", min_value=0.0, value=0.0, step=100.0)
 
     resultado = mod_atelie.calcular_fechamento_atelie(mes_fecho, colab_fecho, reserva_ant)
     r1, r2, r3, r4 = st.columns(4)
@@ -632,13 +738,13 @@ elif pagina_selecionada == "🔐 Admin: Ponto & Fechamento":
     r2.metric("Teto Proporcional", formatar_brl(resultado["teto_salario_proporcional"]))
     r3.metric("Salário Liberado", formatar_brl(resultado["salario_liberado"]))
     r4.metric(
-        "Hora Extra Liberada",
+        "Hora Extra",
         formatar_brl(resultado["pagamento_hora_extra_liberado"]),
-        "Liberada" if resultado["pode_pagar_hora_extra"] else "Bloqueada (Meta/Reserva)",
+        "Liberada" if resultado["pode_pagar_hora_extra"] else "Bloqueada",
     )
 
     if not df_ponto.empty:
-        st.subheader(f"Registros de Ponto em {mes_fecho}")
+        st.subheader(f"Registros de Ponto ({mes_fecho})")
         df_p_exibir = df_ponto[df_ponto["Mes_Ref"] == mes_fecho]
         if df_p_exibir.empty:
             st.info("Nenhum ponto registrado para este mês ainda.")
@@ -649,10 +755,10 @@ elif pagina_selecionada == "🔐 Admin: Ponto & Fechamento":
 # ==============================================================================
 # PÁGINA 7 (ADMIN): REGRAS, EQUIPE E BLOQUEIO DE MESES
 # ==============================================================================
-elif pagina_selecionada == "⚙️ Admin: Regras, Equipe & Meses":
-    st.header("⚙️ Administração — Parâmetros, Equipe e Trava de Meses")
+elif pagina_selecionada == "⚙️ Admin Geral":
+    st.subheader("⚙️ Regras, Equipe & Meses (Admin)")
 
-    tab_cfg, tab_eq, tab_mes = st.tabs(["📐 Parâmetros (Admin_Config)", "👥 Equipe (Admin_Equipe)", "🔒 Fechamento de Meses"])
+    tab_cfg, tab_eq, tab_mes = st.tabs(["📐 Regras", "👥 Equipe", "🔒 Meses"])
 
     with tab_cfg:
         df_cfg = repo.ler_aba_df("Admin_Config")
@@ -660,10 +766,10 @@ elif pagina_selecionada == "⚙️ Admin: Regras, Equipe & Meses":
 
         if not df_cfg.empty:
             with st.form("form_editar_config"):
-                st.subheader("Alterar Parâmetro do Sistema")
+                st.subheader("Alterar Parâmetro")
                 chave_sel = st.selectbox("Chave do Parâmetro", df_cfg["Chave_Sistema"].tolist())
-                novo_val_cfg = st.text_input("Novo Valor (use número com ponto ou texto exato)")
-                if st.form_submit_button("💾 Atualizar Parâmetro"):
+                novo_val_cfg = st.text_input("Novo Valor")
+                if st.form_submit_button("💾 Atualizar Parâmetro", type="primary", use_container_width=True):
                     try:
                         val_convertido = float(novo_val_cfg) if novo_val_cfg.replace(".", "", 1).isdigit() else novo_val_cfg
                         mod_atelie.atualizar_parametro_config(chave_sel, val_convertido)
@@ -678,16 +784,16 @@ elif pagina_selecionada == "⚙️ Admin: Regras, Equipe & Meses":
 
         with st.form("form_novo_colab", clear_on_submit=True):
             st.subheader("Cadastrar Novo Colaborador")
-            c1, c2, c3 = st.columns(3)
+            c1, c2 = st.columns(2)
             nome_c = c1.text_input("Nome")
             cargo_c = c2.text_input("Cargo / Função")
-            regime_c = c3.selectbox("Regime", ["Pró-labore", "CLT", "Diária", "Por Hora"])
+            regime_c = st.selectbox("Regime", ["Pró-labore", "CLT", "Diária", "Por Hora"])
 
-            c4, c5 = st.columns(2)
-            meta_h_c = c4.number_input("Meta de Horas/Mês", min_value=1.0, value=176.0, step=4.0)
-            base_m_c = c5.number_input("Valor Base Mensal (R$)", min_value=1.0, value=1621.0, step=50.0)
+            c3, c4 = st.columns(2)
+            meta_h_c = c3.number_input("Meta de Horas/Mês", min_value=1.0, value=176.0, step=4.0)
+            base_m_c = c4.number_input("Valor Base Mensal (R$)", min_value=1.0, value=1621.0, step=50.0)
 
-            if st.form_submit_button("➕ Adicionar Colaborador"):
+            if st.form_submit_button("➕ Adicionar Colaborador", type="primary", use_container_width=True):
                 if nome_c.strip() and cargo_c.strip():
                     try:
                         col_id = mod_atelie.cadastrar_colaborador_admin(
@@ -711,10 +817,31 @@ elif pagina_selecionada == "⚙️ Admin: Regras, Equipe & Meses":
                 mes_trava = st.selectbox("Mês", df_meses["Mes_Ref"].tolist())
                 novo_st = st.selectbox("Novo Status", ["Aberto", "Fechado"])
                 obs_trava = st.text_input("Observação do Administrador")
-                if st.form_submit_button("🔒 Aplicar Status no Mês"):
+                if st.form_submit_button("🔒 Aplicar Status no Mês", type="primary", use_container_width=True):
                     try:
                         mod_atelie.alterar_status_mes_admin(mes_trava, novo_st, obs_trava)
                         st.success(f"Mês {mes_trava} alterado para {novo_st}!")
                         st.rerun()
                     except Exception as e:
                         st.error(f"Erro: {e}")
+
+
+# ==============================================================================
+# RODAPÉ: ACESSO ADMINISTRADOR (ACESSÍVEL NO CELULAR E NO COMPUTADOR)
+# ==============================================================================
+st.divider()
+with st.expander("🔐 Acesso Administrador", expanded=False):
+    if not st.session_state.admin_autenticado:
+        senha_digitada = st.text_input("Senha do Administrador", type="password")
+        if st.button("Entrar como Admin", use_container_width=True):
+            senha_correta = str(obter_segredo("ADMIN_PASSWORD", SENHA_ADMIN_PADRAO))
+            if senha_digitada == senha_correta:
+                st.session_state.admin_autenticado = True
+                st.rerun()
+            else:
+                st.error("Senha incorreta.")
+    else:
+        st.success("Modo Administrador Ativo")
+        if st.button("Sair do Modo Admin", use_container_width=True):
+            st.session_state.admin_autenticado = False
+            st.rerun()
