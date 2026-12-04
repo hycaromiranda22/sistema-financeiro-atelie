@@ -1,5 +1,5 @@
-from datetime import date
-from typing import Any, Dict
+from datetime import date, datetime, time
+from typing import Any, Dict, Optional, Tuple
 
 from conexao_sheets import (
     PlanilhaFinanceiraRepo,
@@ -7,6 +7,61 @@ from conexao_sheets import (
     formatar_data_iso,
     parse_brl_float,
 )
+
+
+def calcular_jornada_diaria(
+    entrada: time,
+    saida_final: time,
+    teve_almoco: bool = True,
+    saida_almoco: Optional[time] = None,
+    volta_almoco: Optional[time] = None,
+    jornada_padrao_horas: float = 8.0,
+) -> Dict[str, Any]:
+    """Calcula horas normais, extras e intervalo de almoço a partir dos horários do ponto."""
+    base = date(2000, 1, 1)
+    dt_ent = datetime.combine(base, entrada)
+    dt_sai = datetime.combine(base, saida_final)
+
+    if teve_almoco:
+        if saida_almoco is None or volta_almoco is None:
+            raise ValueError("Informe os horários de saída e volta do almoço.")
+        dt_alm_sai = datetime.combine(base, saida_almoco)
+        dt_alm_vol = datetime.combine(base, volta_almoco)
+
+        if not (dt_ent < dt_alm_sai <= dt_alm_vol < dt_sai):
+            raise ValueError(
+                "Ordem de horários inválida: use Entrada < Saída Almoço <= Volta Almoço < Saída Final."
+            )
+
+        min_manha = (dt_alm_sai - dt_ent).total_seconds() / 60.0
+        min_tarde = (dt_sai - dt_alm_vol).total_seconds() / 60.0
+        min_almoco = (dt_alm_vol - dt_alm_sai).total_seconds() / 60.0
+        min_trabalhados = min_manha + min_tarde
+    else:
+        if not (dt_ent < dt_sai):
+            raise ValueError("A Saída Final deve ser posterior à Entrada.")
+        min_almoco = 0.0
+        min_trabalhados = (dt_sai - dt_ent).total_seconds() / 60.0
+
+    total_horas = round(min_trabalhados / 60.0, 2)
+    horas_normais = round(min(total_horas, float(jornada_padrao_horas)), 2)
+    horas_extras = round(max(0.0, total_horas - float(jornada_padrao_horas)), 2)
+
+    def fmt_hm(minutos: float) -> str:
+        m_int = int(round(minutos))
+        return f"{m_int // 60}h {m_int % 60:02d}m"
+
+    return {
+        "total_horas": total_horas,
+        "total_hm": fmt_hm(min_trabalhados),
+        "almoco_hm": fmt_hm(min_almoco),
+        "horas_normais": horas_normais,
+        "horas_extras": horas_extras,
+        "entrada_str": entrada.strftime("%H:%M"),
+        "saida_almoco_str": saida_almoco.strftime("%H:%M") if (teve_almoco and saida_almoco) else "-",
+        "volta_almoco_str": volta_almoco.strftime("%H:%M") if (teve_almoco and volta_almoco) else "-",
+        "saida_final_str": saida_final.strftime("%H:%M"),
+    }
 
 
 class ModuloAtelieAdmin:
@@ -19,12 +74,12 @@ class ModuloAtelieAdmin:
     def lancar_atelie(
         self,
         data_mov: date,
-        movimento: str,          # "Entrada" ou "Saída"
-        categoria_servico: str,  # Ex.: "Facção", "Conserto", "Sob Medida", "Despesa Fixa"
+        movimento: str,
+        categoria_servico: str,
         contratante: str,
         qtd_pecas: float,
         valor_unitario: float,
-        status_pagamento: str,   # "Recebido", "A Receber", "Pago", "Pendente"
+        status_pagamento: str,
         observacao: str = "",
     ) -> str:
         """Regista uma entrada de produção ou saída operacional na aba Atelie_Producao_Caixa."""
@@ -48,20 +103,33 @@ class ModuloAtelieAdmin:
         return novo_id
 
     # --------------------------------------------------------------------------
-    # 2. REGISTO DIÁRIO DE PONTO (EXCLUSIVO ADMINISTRADOR)
+    # 2. REGISTO DIÁRIO DE PONTO COM HORÁRIOS (EXCLUSIVO ADMINISTRADOR)
     # --------------------------------------------------------------------------
     def registrar_ponto_admin(
         self,
         data_ponto: date,
         colaborador: str,
-        horas_normais: float,
-        horas_extras: float = 0.0,
+        entrada: time,
+        saida_final: time,
+        teve_almoco: bool = True,
+        saida_almoco: Optional[time] = None,
+        volta_almoco: Optional[time] = None,
+        jornada_padrao_horas: float = 8.0,
         observacao: str = "",
-    ) -> int:
-        """Lança horas trabalhadas na aba Admin_Ponto_Diario."""
+    ) -> Tuple[int, Dict[str, Any]]:
+        """Calcula automaticamente as horas e grava o ponto completo na aba Admin_Ponto_Diario."""
         data_iso = formatar_data_iso(data_ponto)
         mes_ref = extrair_mes_ref(data_iso)
         self.repo.verificar_mes_aberto(mes_ref)
+
+        resumo = calcular_jornada_diaria(
+            entrada=entrada,
+            saida_final=saida_final,
+            teve_almoco=teve_almoco,
+            saida_almoco=saida_almoco,
+            volta_almoco=volta_almoco,
+            jornada_padrao_horas=jornada_padrao_horas,
+        )
 
         ws = self.repo.sheet.worksheet("Admin_Ponto_Diario")
         coluna_a = ws.col_values(1)
@@ -76,21 +144,25 @@ class ModuloAtelieAdmin:
         mapa = {
             "A": data_iso,
             "C": colaborador,
-            "D": round(float(horas_normais), 2),
-            "E": round(float(horas_extras), 2),
+            "D": resumo["horas_normais"],
+            "E": resumo["horas_extras"],
             "F": observacao,
+            "G": resumo["entrada_str"],
+            "H": resumo["saida_almoco_str"],
+            "I": resumo["volta_almoco_str"],
+            "J": resumo["saida_final_str"],
         }
         self.repo.atualizar_celulas_linha("Admin_Ponto_Diario", linha_vazia, mapa)
-        return linha_vazia
+        return linha_vazia, resumo
 
     # --------------------------------------------------------------------------
-    # 3. GESTÃO DE EQUIPA E BLOQUEIO DE MESES (EXCLUSIVO ADMINISTRADOR)
+    # 3. GESTÃO DE EQUIPA, CONFIGURAÇÕES E BLOQUEIO DE MESES
     # --------------------------------------------------------------------------
     def cadastrar_colaborador_admin(
         self,
         nome: str,
         cargo: str,
-        regime: str,           # "Pró-labore", "CLT", "Diária", "Por Hora"
+        regime: str,
         meta_horas_mes: float,
         valor_base_mes: float,
         status: str = "Ativo",
@@ -114,7 +186,7 @@ class ModuloAtelieAdmin:
     def alterar_status_mes_admin(
         self,
         mes_ref: str,
-        novo_status: str,      # "Aberto" ou "Fechado"
+        novo_status: str,
         observacao: str = "",
     ) -> None:
         """Abre ou tranca um mês de referência na aba Admin_Controle_Meses."""
@@ -133,6 +205,17 @@ class ModuloAtelieAdmin:
                 )
                 return
         raise ValueError(f"Mês {mes_ref} não encontrado na aba Admin_Controle_Meses.")
+
+    def atualizar_parametro_config(self, chave_sistema: str, novo_valor: Any) -> None:
+        """Exclusivo Administrador: atualiza o valor de um parâmetro na aba Admin_Config."""
+        ws = self.repo.sheet.worksheet("Admin_Config")
+        valores = ws.get_all_values()
+        for idx in range(1, len(valores)):
+            if len(valores[idx]) >= 2 and str(valores[idx][1]).strip() == chave_sistema:
+                linha_idx = idx + 1
+                self.repo.atualizar_celulas_linha("Admin_Config", linha_idx, {"C": novo_valor})
+                return
+        raise ValueError(f"Parâmetro '{chave_sistema}' não encontrado na Admin_Config.")
 
     # --------------------------------------------------------------------------
     # 4. APURAÇÃO MENSAL E TRAVAS DE PAGAMENTO DO ATELIÊ
@@ -220,25 +303,3 @@ class ModuloAtelieAdmin:
             "pagamento_hora_extra_liberado": pagamento_hora_extra,
             "reserva_atelie_resultante": round(reserva_total_disponivel - pagamento_hora_extra, 2),
         }
-    def atualizar_parametro_config(self, chave_sistema: str, novo_valor: Any) -> None:
-            """Exclusivo Administrador: atualiza o valor de um parâmetro na aba Admin_Config."""
-            ws = self.repo.sheet.worksheet("Admin_Config")
-            valores = ws.get_all_values()
-            for idx in range(1, len(valores)):
-                if len(valores[idx]) >= 2 and str(valores[idx][1]).strip() == chave_sistema:
-                    linha_idx = idx + 1
-                    self.repo.atualizar_celulas_linha("Admin_Config", linha_idx, {"C": novo_valor})
-                    return
-            raise ValueError(f"Parâmetro '{chave_sistema}' não encontrado na Admin_Config.")
-
-if __name__ == "__main__":
-    SPREADSHEET_ID = "13q_Je6eANIiPB0zlR4UhLmH0SpO4QVTCv_W9pktnI30"
-    repo = PlanilhaFinanceiraRepo(SPREADSHEET_ID)
-    modulo = ModuloAtelieAdmin(repo)
-
-    equipa = repo.ler_aba_df("Admin_Equipe")
-    print("Equipa registada:")
-    print(equipa[["ID_Colab", "Nome", "Cargo_Funcao", "Meta_Horas_Mes", "Valor_Base_Mes"]])
-
-    fecho = modulo.calcular_fechamento_atelie("2027-01")
-    print("\nSimulação de fecho 2027-01:", fecho)

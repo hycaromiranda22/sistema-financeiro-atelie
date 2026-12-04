@@ -1,11 +1,11 @@
-from datetime import date
+from datetime import date, time
 import streamlit as st
 import pandas as pd
 
 from conexao_sheets import PlanilhaFinanceiraRepo, parse_brl_float
 from modulo_casa_dividas import ModuloCasaDividas
 from modulo_arthur_metas import ModuloArthurMetas
-from modulo_atelie_admin import ModuloAtelieAdmin
+from modulo_atelie_admin import ModuloAtelieAdmin, calcular_jornada_diaria
 
 # ==============================================================================
 # CONFIGURAÇÃO DA PÁGINA E CONEXÃO
@@ -17,7 +17,7 @@ st.set_page_config(
 )
 
 SPREADSHEET_ID_PADRAO = "13q_Je6eANIiPB0zlR4UhLmH0SpO4QVTCv_W9pktnI30"
-SENHA_ADMIN_PADRAO = "admin123"
+SENHA_ADMIN_PADRAO = "180915"
 
 
 def obter_segredo(chave: str, padrao=None):
@@ -51,12 +51,23 @@ try:
     repo, mod_casa, mod_arthur, mod_atelie = conectar_sistema()
 except Exception as erro:
     st.error(f"Erro ao conectar com a planilha do Google Sheets: {erro}")
-    st.info("Verifique se o código da planilha foi colado na linha 18 e se 'credentials.json' está na pasta.")
+    st.info("Verifique se os Secrets no Streamlit Cloud ou o arquivo 'credentials.json' estão configurados.")
     st.stop()
 
 
 def formatar_brl(valor: float) -> str:
     return f"R$ {valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def listar_meses_disponiveis(*dfs) -> list:
+    base = ["2027-01", "2027-02", "2027-03", "2026-12"]
+    for df in dfs:
+        if df is not None and not df.empty and "Mes_Ref" in df.columns:
+            for m in sorted(df["Mes_Ref"].dropna().unique().tolist(), reverse=True):
+                m_str = str(m).strip()
+                if m_str and m_str not in base:
+                    base.insert(0, m_str)
+    return base
 
 
 # ==============================================================================
@@ -70,7 +81,7 @@ if "admin_autenticado" not in st.session_state:
 
 paginas_publicas = [
     "🏠 Casa & Orçamento",
-    "💳 Dívidas",
+    "💳 Dívidas (AUVP)",
     "👶 Fundo Arthur",
     "🎯 Metas e Sonhos",
     "✂️ Ateliê (Produção & Caixa)",
@@ -113,13 +124,7 @@ if pagina_selecionada == "🏠 Casa & Orçamento":
     st.header("🏠 Casa & Orçamento Base Zero")
 
     df_casa = repo.ler_aba_df("Lancamentos_Casa")
-
-    meses_disponiveis = ["2027-01", "2027-02", "2027-03", "2026-12"]
-    if not df_casa.empty and "Mes_Ref" in df_casa.columns:
-        meses_planilha = sorted(df_casa["Mes_Ref"].dropna().unique().tolist(), reverse=True)
-        for m in meses_planilha:
-            if m and m not in meses_disponiveis:
-                meses_disponiveis.insert(0, m)
+    meses_disponiveis = listar_meses_disponiveis(df_casa)
 
     mes_sel = st.selectbox("Mês de Referência", meses_disponiveis)
     r_daynna, r_mateus, pct_d, pct_m = mod_casa.calcular_rateio_casal(mes_sel)
@@ -469,7 +474,8 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
     st.header("✂️ Ateliê — Produção e Fluxo de Caixa")
 
     df_atl = repo.ler_aba_df("Atelie_Producao_Caixa")
-    mes_atl = st.selectbox("Mês de Referência do Ateliê", ["2027-01", "2027-02", "2027-03", "2026-12"])
+    meses_atl = listar_meses_disponiveis(df_atl)
+    mes_atl = st.selectbox("Mês de Referência do Ateliê", meses_atl)
 
     fecho = mod_atelie.calcular_fechamento_atelie(mes_atl)
     k1, k2, k3, k4 = st.columns(4)
@@ -528,35 +534,95 @@ elif pagina_selecionada == "🔐 Admin: Ponto & Fechamento":
     st.header("🔐 Administração — Ponto Diário e Fechamento do Ateliê")
 
     df_equipe = repo.ler_aba_df("Admin_Equipe")
+    df_ponto = repo.ler_aba_df("Admin_Ponto_Diario")
     nomes_colab = df_equipe["Nome"].tolist() if not df_equipe.empty else ["Daynna"]
 
-    with st.form("form_ponto_admin", clear_on_submit=True):
-        st.subheader("Lançar Ponto Diário")
-        c1, c2, c3, c4 = st.columns(4)
+    with st.container(border=True):
+        st.subheader("⏱️ Lançar Ponto Diário (Cálculo Automático)")
+
+        c1, c2, c3 = st.columns([2, 2, 2])
         data_p = c1.date_input("Data do Ponto", value=date.today())
         colab_p = c2.selectbox("Colaborador", nomes_colab)
-        h_norm = c3.number_input("Horas Normais", min_value=0.0, max_value=12.0, value=8.0, step=0.5)
-        h_extra = c4.number_input("Horas Extras", min_value=0.0, max_value=8.0, value=0.0, step=0.5)
-        obs_p = st.text_input("Observação do dia (opcional)")
 
-        if st.form_submit_button("⏱️ Salvar Ponto Diário", use_container_width=True):
+        jornada_sugerida = 8.0
+        if not df_equipe.empty:
+            linha_colab = df_equipe[df_equipe["Nome"] == colab_p]
+            if not linha_colab.empty:
+                meta_m = parse_brl_float(linha_colab.iloc[0]["Meta_Horas_Mes"])
+                if meta_m > 0:
+                    jornada_sugerida = round(meta_m / 22.0, 2)
+
+        jornada_dia = c3.number_input(
+            "Jornada Diária Padrão (h)",
+            min_value=1.0,
+            max_value=12.0,
+            value=jornada_sugerida,
+            step=0.5,
+            help="Acima desta carga horária no dia, o excedente entra automaticamente como Hora Extra.",
+        )
+
+        teve_almoco = st.checkbox("Teve parada para almoço?", value=True)
+
+        if teve_almoco:
+            h1, h2, h3, h4 = st.columns(4)
+            ent_p = h1.time_input("1. Entrada", value=time(8, 0), step=300)
+            alm_sai_p = h2.time_input("2. Parada Almoço", value=time(11, 0), step=300)
+            alm_vol_p = h3.time_input("3. Volta Almoço", value=time(12, 0), step=300)
+            sai_p = h4.time_input("4. Saída Final", value=time(17, 0), step=300)
+        else:
+            h1, h2 = st.columns(2)
+            ent_p = h1.time_input("1. Entrada", value=time(8, 0), step=300)
+            sai_p = h2.time_input("2. Saída Final", value=time(12, 0), step=300)
+            alm_sai_p = None
+            alm_vol_p = None
+
+        obs_p = st.text_input("Observação do dia (opcional)", placeholder="Ex: Entrega de lote urgente, saída médica...")
+
+        preview_ok = False
+        try:
+            previa = calcular_jornada_diaria(
+                entrada=ent_p,
+                saida_final=sai_p,
+                teve_almoco=teve_almoco,
+                saida_almoco=alm_sai_p,
+                volta_almoco=alm_vol_p,
+                jornada_padrao_horas=jornada_dia,
+            )
+            preview_ok = True
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Intervalo de Almoço", previa["almoco_hm"])
+            m2.metric("Total Trabalhado", previa["total_hm"], f"{previa['total_horas']:.2f} h")
+            m3.metric("Horas Normais", f"{previa['horas_normais']:.2f} h")
+            m4.metric("Horas Extras", f"{previa['horas_extras']:.2f} h")
+        except ValueError as erro_hora:
+            st.warning(str(erro_hora))
+
+        if st.button("💾 Salvar Ponto Diário", type="primary", use_container_width=True, disabled=not preview_ok):
             try:
-                linha_p = mod_atelie.registrar_ponto_admin(
+                linha_p, resumo_salvo = mod_atelie.registrar_ponto_admin(
                     data_ponto=data_p,
                     colaborador=colab_p,
-                    horas_normais=h_norm,
-                    horas_extras=h_extra,
+                    entrada=ent_p,
+                    saida_final=sai_p,
+                    teve_almoco=teve_almoco,
+                    saida_almoco=alm_sai_p,
+                    volta_almoco=alm_vol_p,
+                    jornada_padrao_horas=jornada_dia,
                     observacao=obs_p.strip(),
                 )
-                st.success(f"Ponto gravado com sucesso na linha {linha_p}!")
+                st.success(
+                    f"Ponto registrado! Total: {resumo_salvo['total_hm']} "
+                    f"({resumo_salvo['horas_normais']:.2f}h normais + {resumo_salvo['horas_extras']:.2f}h extras)."
+                )
                 st.rerun()
             except Exception as e:
                 st.error(f"Erro ao lançar ponto: {e}")
 
     st.divider()
     st.subheader("Simulador e Auditoria de Fechamento Mensal")
+    meses_fecho = listar_meses_disponiveis(df_ponto)
     c_m1, c_m2, c_m3 = st.columns(3)
-    mes_fecho = c_m1.selectbox("Mês para Apuração", ["2027-01", "2027-02", "2027-03", "2026-12"])
+    mes_fecho = c_m1.selectbox("Mês para Apuração", meses_fecho)
     colab_fecho = c_m2.selectbox("Colaborador Apurado", nomes_colab)
     reserva_ant = c_m3.number_input("Reserva do Ateliê Acumulada Anterior (R$)", min_value=0.0, value=0.0, step=100.0)
 
@@ -570,7 +636,14 @@ elif pagina_selecionada == "🔐 Admin: Ponto & Fechamento":
         formatar_brl(resultado["pagamento_hora_extra_liberado"]),
         "Liberada" if resultado["pode_pagar_hora_extra"] else "Bloqueada (Meta/Reserva)",
     )
-    st.json(resultado)
+
+    if not df_ponto.empty:
+        st.subheader(f"Registros de Ponto em {mes_fecho}")
+        df_p_exibir = df_ponto[df_ponto["Mes_Ref"] == mes_fecho]
+        if df_p_exibir.empty:
+            st.info("Nenhum ponto registrado para este mês ainda.")
+        else:
+            st.dataframe(df_p_exibir, use_container_width=True, hide_index=True)
 
 
 # ==============================================================================
