@@ -8,64 +8,13 @@ from modulo_arthur_metas import ModuloArthurMetas
 from modulo_atelie_admin import ModuloAtelieAdmin, calcular_jornada_diaria
 
 # ==============================================================================
-# CONFIGURAÇÃO DA PÁGINA E RESPONSIVIDADE (MENU LATERAL + CELULAR)
+# CONFIGURAÇÃO DA PÁGINA (PADRÃO DESKTOP COM OPÇÃO DE MODO CELULAR)
 # ==============================================================================
 st.set_page_config(
     page_title="Controle Financeiro - Ateliê & Casa",
     page_icon="🧵",
     layout="wide",
-    initial_sidebar_state="auto",
-)
-
-st.markdown(
-    """
-    <style>
-    /* Espaçamento adequado para não cortar o topo nem no PC nem no celular */
-    .block-container {
-        padding-top: 2.2rem !important;
-        padding-bottom: 3rem !important;
-    }
-
-    /* Evita zoom automático no iPhone/Android ao tocar em campos (font-size >= 16px) */
-    input, textarea, select, [data-baseweb="select"] > div {
-        font-size: 16px !important;
-        min-height: 42px !important;
-    }
-
-    /* Botões confortáveis para toque no celular e clique no PC */
-    .stButton > button, .stFormSubmitButton > button {
-        min-height: 44px !important;
-        font-weight: 600 !important;
-        border-radius: 8px !important;
-    }
-
-    /* Em telas de celular: organiza blocos de métricas/colunas em grade 2x2 */
-    @media (max-width: 768px) {
-        .block-container {
-            padding-left: 0.85rem !important;
-            padding-right: 0.85rem !important;
-        }
-        [data-testid="stHorizontalBlock"] {
-            flex-wrap: wrap !important;
-            gap: 0.5rem !important;
-        }
-        [data-testid="stHorizontalBlock"] > [data-testid="column"] {
-            flex: 1 1 46% !important;
-            min-width: 46% !important;
-        }
-        [data-testid="stMetricValue"] {
-            font-size: 1.25rem !important;
-        }
-        h1 {
-            font-size: 1.55rem !important;
-        }
-        h2 {
-            font-size: 1.25rem !important;
-        }
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
+    initial_sidebar_state="expanded",
 )
 
 SPREADSHEET_ID_PADRAO = "13q_Je6eANIiPB0zlR4UhLmH0SpO4QVTCv_W9pktnI30"
@@ -123,13 +72,30 @@ def listar_meses_disponiveis(*dfs) -> list:
 
 
 # ==============================================================================
-# BARRA LATERAL: NAVEGAÇÃO E LOGIN DO ADMINISTRADOR
+# ESTADO DE SESSÃO: MODO DE EXIBIÇÃO (DESKTOP / CELULAR) E ADMIN
+# ==============================================================================
+if "admin_autenticado" not in st.session_state:
+    st.session_state.admin_autenticado = False
+
+if "modo_celular" not in st.session_state:
+    param_mobile = str(st.query_params.get("celular", "")).lower()
+    st.session_state.modo_celular = param_mobile in ("1", "true", "sim")
+
+
+# ==============================================================================
+# BARRA LATERAL: NAVEGAÇÃO, SELETOR DESKTOP/CELULAR E ADMIN
 # ==============================================================================
 st.sidebar.title("🧵 Ateliê & Casa")
 st.sidebar.caption("Gestão Financeira Base Zero")
 
-if "admin_autenticado" not in st.session_state:
-    st.session_state.admin_autenticado = False
+modo_celular = st.sidebar.toggle(
+    "📱 Modo Celular",
+    value=st.session_state.modo_celular,
+    help="Ative para adaptar formulários e listas para a tela do telefone.",
+)
+if modo_celular != st.session_state.modo_celular:
+    st.session_state.modo_celular = modo_celular
+    st.rerun()
 
 paginas_publicas = [
     "🏠 Casa & Orçamento",
@@ -170,6 +136,44 @@ with st.sidebar.expander("🔐 Acesso Administrador", expanded=not st.session_st
 
 
 # ==============================================================================
+# AJUSTES VISUAIS SOMENTE QUANDO O MODO CELULAR ESTIVER ATIVO
+# ==============================================================================
+if modo_celular:
+    st.markdown(
+        """
+        <style>
+        .block-container {
+            padding-top: 2.5rem !important;
+            padding-left: 0.8rem !important;
+            padding-right: 0.8rem !important;
+        }
+        input, textarea, select, [data-baseweb="select"] > div {
+            font-size: 16px !important;
+            min-height: 44px !important;
+        }
+        .stButton > button, .stFormSubmitButton > button {
+            min-height: 48px !important;
+            font-size: 16px !important;
+        }
+        [data-testid="stHorizontalBlock"] {
+            flex-wrap: wrap !important;
+            gap: 0.5rem !important;
+        }
+        [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+            flex: 1 1 46% !important;
+            min-width: 46% !important;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+    st.info("📱 **Modo Celular ativo** — toque no botão **`💻 Voltar para Desktop`** abaixo ou na barra lateral para restaurar a visão de computador.")
+    if st.button("💻 Voltar para Desktop", use_container_width=True):
+        st.session_state.modo_celular = False
+        st.rerun()
+
+
+# ==============================================================================
 # PÁGINA 1: CASA & ORÇAMENTO (RATEIO PROPORCIONAL + LANÇAMENTOS)
 # ==============================================================================
 if pagina_selecionada == "🏠 Casa & Orçamento":
@@ -202,36 +206,67 @@ if pagina_selecionada == "🏠 Casa & Orçamento":
     st.divider()
     st.subheader("Novo Lançamento da Casa")
     with st.form("form_lancamento_casa", clear_on_submit=True):
-        c1, c2, c3 = st.columns(3)
-        data_mov = c1.date_input("Data", value=date.today())
-        movimento = c2.selectbox("Movimento", ["Saída", "Entrada"])
-        titular = c3.selectbox("Titular", ["Casal", "Daynna", "Mateus", "Arthur"])
+        if modo_celular:
+            c1, c2 = st.columns(2)
+            data_mov = c1.date_input("Data", value=date.today())
+            movimento = c2.selectbox("Movimento", ["Saída", "Entrada"])
+            c3, c4 = st.columns(2)
+            titular = c3.selectbox("Titular", ["Casal", "Daynna", "Mateus", "Arthur"])
+            valor_cheio = c4.number_input("Valor Total (R$)", min_value=0.01, step=10.0, format="%.2f")
+            descricao = st.text_input("Descrição", placeholder="Ex: Supermercado, Luz, Salário...")
+            categoria = st.selectbox(
+                "Categoria",
+                [
+                    "Alimentação / Mercado",
+                    "Moradia (Aluguel/Água/Luz/Net)",
+                    "Transporte",
+                    "Saúde / Farmácia",
+                    "Lazer / Passeios",
+                    "Quitação de Dívidas",
+                    "Salário / Pró-labore",
+                    "Renda Extra",
+                    "Outros",
+                ],
+            )
+            c5, c6 = st.columns(2)
+            tipo_orcamento = c5.selectbox("Tipo de Orçamento", ["Essencial", "Dívida", "Lazer", "Renda"])
+            forma_pgto = c6.selectbox("Forma de Pagamento", ["Débito / Pix / Dinheiro", "Crédito", "Anotado (Fiado)"])
+            c7, c8 = st.columns(2)
+            parcela_atual = c7.number_input("Parcela Atual", min_value=1, value=1, step=1)
+            total_parcelas = c8.number_input("Total de Parcelas", min_value=1, value=1, step=1)
+            status_pgto = st.selectbox("Status", ["Pago", "Pendente", "Recebido"])
+        else:
+            c1, c2, c3 = st.columns(3)
+            data_mov = c1.date_input("Data", value=date.today())
+            movimento = c2.selectbox("Movimento", ["Saída", "Entrada"])
+            titular = c3.selectbox("Titular", ["Casal", "Daynna", "Mateus", "Arthur"])
 
-        c4, c5, c6 = st.columns(3)
-        descricao = c4.text_input("Descrição", placeholder="Ex: Supermercado, Luz, Salário...")
-        categoria = c5.selectbox(
-            "Categoria",
-            [
-                "Alimentação / Mercado",
-                "Moradia (Aluguel/Água/Luz/Net)",
-                "Transporte",
-                "Saúde / Farmácia",
-                "Lazer / Passeios",
-                "Quitação de Dívidas",
-                "Salário / Pró-labore",
-                "Renda Extra",
-                "Outros",
-            ],
-        )
-        tipo_orcamento = c6.selectbox("Tipo de Orçamento", ["Essencial", "Dívida", "Lazer", "Renda"])
+            c4, c5, c6 = st.columns(3)
+            descricao = c4.text_input("Descrição", placeholder="Ex: Supermercado, Luz, Salário...")
+            categoria = c5.selectbox(
+                "Categoria",
+                [
+                    "Alimentação / Mercado",
+                    "Moradia (Aluguel/Água/Luz/Net)",
+                    "Transporte",
+                    "Saúde / Farmácia",
+                    "Lazer / Passeios",
+                    "Quitação de Dívidas",
+                    "Salário / Pró-labore",
+                    "Renda Extra",
+                    "Outros",
+                ],
+            )
+            tipo_orcamento = c6.selectbox("Tipo de Orçamento", ["Essencial", "Dívida", "Lazer", "Renda"])
 
-        c7, c8, c9, c10 = st.columns(4)
-        forma_pgto = c7.selectbox("Forma de Pagamento", ["Débito / Pix / Dinheiro", "Crédito", "Anotado (Fiado)"])
-        valor_cheio = c8.number_input("Valor Total (R$)", min_value=0.01, step=10.0, format="%.2f")
-        parcela_atual = c9.number_input("Parcela Atual", min_value=1, value=1, step=1)
-        total_parcelas = c10.number_input("Total de Parcelas", min_value=1, value=1, step=1)
+            c7, c8, c9, c10 = st.columns(4)
+            forma_pgto = c7.selectbox("Forma de Pagamento", ["Débito / Pix / Dinheiro", "Crédito", "Anotado (Fiado)"])
+            valor_cheio = c8.number_input("Valor Total (R$)", min_value=0.01, step=10.0, format="%.2f")
+            parcela_atual = c9.number_input("Parcela Atual", min_value=1, value=1, step=1)
+            total_parcelas = c10.number_input("Total de Parcelas", min_value=1, value=1, step=1)
 
-        status_pgto = st.selectbox("Status", ["Pago", "Pendente", "Recebido"])
+            status_pgto = st.selectbox("Status", ["Pago", "Pendente", "Recebido"])
+
         enviado = st.form_submit_button("💾 Salvar Lançamento na Planilha", type="primary", use_container_width=True)
 
         if enviado:
@@ -262,19 +297,17 @@ if pagina_selecionada == "🏠 Casa & Orçamento":
         df_exibir = df_casa[df_casa["Mes_Ref"] == mes_sel]
         if df_exibir.empty:
             st.info("Nenhum lançamento encontrado para este mês.")
-        else:
+        elif modo_celular:
             for _, r in df_exibir.iloc[::-1].iterrows():
                 icone = "🟢" if r.get("Movimento") == "Entrada" else "🔴"
                 with st.container(border=True):
-                    l1, l2 = st.columns([3, 2])
-                    l1.markdown(f"{icone} **{r.get('Descricao', '')}**")
-                    l2.markdown(f"**{r.get('Valor_Parcela', '')}**")
+                    st.markdown(f"{icone} **{r.get('Descricao', '')}** — **{r.get('Valor_Parcela', '')}**")
                     st.caption(
                         f"{r.get('Data', '')} • {r.get('Titular', '')} • {r.get('Categoria', '')} • "
                         f"{r.get('Forma_Pagamento', '')} ({r.get('Parcela_Atual', '1')}/{r.get('Total_Parcelas', '1')})"
                     )
-            with st.expander("📊 Ver tabela completa (planilha)"):
-                st.dataframe(df_exibir, use_container_width=True, hide_index=True)
+        else:
+            st.dataframe(df_exibir, use_container_width=True, hide_index=True)
     else:
         st.info("Nenhum lançamento cadastrado ainda.")
 
@@ -306,46 +339,66 @@ elif pagina_selecionada == "💳 Dívidas (AUVP)":
             st.info("Nenhuma dívida cadastrada ainda. Use a aba 'Cadastrar Nova Dívida' para começar do zero.")
         else:
             df_ord = df_div.sort_values(["Status", "Onda_Prioridade_AUVP"])
-            for _, r in df_ord.iterrows():
-                badge = "🟠 Ativa" if r.get("Status") == "Ativa" else "✅ Quitada"
-                with st.container(border=True):
-                    d1, d2 = st.columns([3, 2])
-                    d1.markdown(f"**{r.get('Credor', '')} — {r.get('Descricao', '')}**")
-                    d2.markdown(f"Saldo: **{r.get('Saldo_Devedor', '')}**")
-                    st.caption(
-                        f"{badge} • {r.get('Titular', '')} • {r.get('Onda_Prioridade_AUVP', '')} • "
-                        f"Parcela: {r.get('Valor_Parcela', '')} ({r.get('Parcelas_Pagas', '0')}/{r.get('Total_Parcelas', '1')}) • "
-                        f"{r.get('Forma_Pagamento', '')}"
-                    )
-            with st.expander("📊 Ver tabela completa"):
+            if modo_celular:
+                for _, r in df_ord.iterrows():
+                    badge = "🟠 Ativa" if r.get("Status") == "Ativa" else "✅ Quitada"
+                    with st.container(border=True):
+                        st.markdown(f"**{r.get('Credor', '')} — {r.get('Descricao', '')}** (Saldo: **{r.get('Saldo_Devedor', '')}**)")
+                        st.caption(
+                            f"{badge} • {r.get('Titular', '')} • {r.get('Onda_Prioridade_AUVP', '')} • "
+                            f"Parcela: {r.get('Valor_Parcela', '')} ({r.get('Parcelas_Pagas', '0')}/{r.get('Total_Parcelas', '1')}) • "
+                            f"{r.get('Forma_Pagamento', '')}"
+                        )
+            else:
                 st.dataframe(df_ord, use_container_width=True, hide_index=True)
 
     with tab_nova:
         with st.form("form_nova_divida", clear_on_submit=True):
-            c1, c2, c3 = st.columns(3)
-            titular_d = c1.selectbox("Titular da Dívida", ["Daynna", "Mateus", "Casal", "Arthur"])
-            credor = c2.text_input("Credor (Banco, Loja ou Pessoa)", placeholder="Ex: Nubank, Mercado, Tia...")
-            descricao_d = c3.text_input("Descrição", placeholder="Ex: Cartão, Compras do mês...")
+            if modo_celular:
+                c1, c2 = st.columns(2)
+                titular_d = c1.selectbox("Titular da Dívida", ["Daynna", "Mateus", "Casal", "Arthur"])
+                credor = c2.text_input("Credor", placeholder="Ex: Nubank, Mercado, Tia...")
+                descricao_d = st.text_input("Descrição", placeholder="Ex: Cartão, Compras do mês...")
+                onda = st.selectbox(
+                    "Prioridade AUVP",
+                    [
+                        "1 - Juros / Fiado / Urgente",
+                        "2 - Compromisso Externo",
+                        "3 - Dívida Familiar",
+                    ],
+                )
+                c3, c4 = st.columns(2)
+                forma_pgto_d = c3.selectbox("Forma de Pagamento", ["Débito / Pix / Dinheiro", "Crédito", "Anotado (Fiado)"])
+                cobra_juros = c4.selectbox("Cobra Juros?", ["Sim", "Não"])
+                valor_parc = st.number_input("Valor da Parcela (R$)", min_value=0.01, step=10.0, format="%.2f")
+                c5, c6 = st.columns(2)
+                parc_pagas = c5.number_input("Parcelas Já Pagas", min_value=0, value=0, step=1)
+                tot_parc = c6.number_input("Total de Parcelas", min_value=1, value=1, step=1)
+            else:
+                c1, c2, c3 = st.columns(3)
+                titular_d = c1.selectbox("Titular da Dívida", ["Daynna", "Mateus", "Casal", "Arthur"])
+                credor = c2.text_input("Credor (Banco, Loja ou Pessoa)", placeholder="Ex: Nubank, Mercado, Tia...")
+                descricao_d = c3.text_input("Descrição", placeholder="Ex: Cartão, Compras do mês...")
 
-            c4, c5, c6 = st.columns(3)
-            onda = c4.selectbox(
-                "Prioridade AUVP",
-                [
-                    "1 - Juros / Fiado / Urgente",
-                    "2 - Compromisso Externo",
-                    "3 - Dívida Familiar",
-                ],
-            )
-            forma_pgto_d = c5.selectbox(
-                "Forma de Pagamento",
-                ["Débito / Pix / Dinheiro", "Crédito", "Anotado (Fiado)"],
-            )
-            cobra_juros = c6.selectbox("Cobra Juros?", ["Sim", "Não"])
+                c4, c5, c6 = st.columns(3)
+                onda = c4.selectbox(
+                    "Prioridade AUVP",
+                    [
+                        "1 - Juros / Fiado / Urgente",
+                        "2 - Compromisso Externo",
+                        "3 - Dívida Familiar",
+                    ],
+                )
+                forma_pgto_d = c5.selectbox(
+                    "Forma de Pagamento",
+                    ["Débito / Pix / Dinheiro", "Crédito", "Anotado (Fiado)"],
+                )
+                cobra_juros = c6.selectbox("Cobra Juros?", ["Sim", "Não"])
 
-            c7, c8, c9 = st.columns(3)
-            valor_parc = c7.number_input("Valor da Parcela (R$)", min_value=0.01, step=10.0, format="%.2f")
-            parc_pagas = c8.number_input("Parcelas Já Pagas", min_value=0, value=0, step=1)
-            tot_parc = c9.number_input("Total de Parcelas", min_value=1, value=1, step=1)
+                c7, c8, c9 = st.columns(3)
+                valor_parc = c7.number_input("Valor da Parcela (R$)", min_value=0.01, step=10.0, format="%.2f")
+                parc_pagas = c8.number_input("Parcelas Já Pagas", min_value=0, value=0, step=1)
+                tot_parc = c9.number_input("Total de Parcelas", min_value=1, value=1, step=1)
 
             obs_d = st.text_input("Observação (opcional)")
             salvar_d = st.form_submit_button("💾 Cadastrar Dívida", type="primary", use_container_width=True)
@@ -383,10 +436,10 @@ elif pagina_selecionada == "💳 Dívidas (AUVP)":
             }
             with st.form("form_pagar_divida"):
                 escolha = st.selectbox("Selecione a Dívida Paga", list(opcoes_div.keys()))
-                c1, c2, c3 = st.columns(3)
+                c1, c2 = st.columns(2)
                 data_pgto = c1.date_input("Data do Pagamento", value=date.today())
                 qtd_pagar = c2.number_input("Quantidade de Parcelas Pagas", min_value=1, value=1, step=1)
-                forma_override = c3.selectbox(
+                forma_override = st.selectbox(
                     "Forma de Pagamento Usada",
                     ["Manter padrão da dívida", "Débito / Pix / Dinheiro", "Crédito", "Anotado (Fiado)"],
                 )
@@ -425,19 +478,34 @@ elif pagina_selecionada == "👶 Fundo Arthur":
     st.divider()
     with st.form("form_arthur", clear_on_submit=True):
         st.subheader("Novo Movimento no Fundo Arthur")
-        col1, col2, col3, col4 = st.columns(4)
-        data_art = col1.date_input("Data", value=date.today())
-        tipo_art = col2.selectbox(
-            "Tipo de Movimento",
-            [
-                "Entrada (Pensão)",
-                "Entrada (Bolsa Família)",
-                "Entrada (Extra Arthur)",
-                "Resgate (Válvula Dívidas)",
-            ],
-        )
-        origem_art = col3.text_input("Origem / Destino", placeholder="Ex: Pensão mensal, Quitação dívida urgente...")
-        valor_art = col4.number_input("Valor (R$)", min_value=0.01, step=50.0, format="%.2f")
+        if modo_celular:
+            col1, col2 = st.columns(2)
+            data_art = col1.date_input("Data", value=date.today())
+            valor_art = col2.number_input("Valor (R$)", min_value=0.01, step=50.0, format="%.2f")
+            tipo_art = st.selectbox(
+                "Tipo de Movimento",
+                [
+                    "Entrada (Pensão)",
+                    "Entrada (Bolsa Família)",
+                    "Entrada (Extra Arthur)",
+                    "Resgate (Válvula Dívidas)",
+                ],
+            )
+            origem_art = st.text_input("Origem / Destino", placeholder="Ex: Pensão mensal, Quitação dívida urgente...")
+        else:
+            col1, col2, col3, col4 = st.columns(4)
+            data_art = col1.date_input("Data", value=date.today())
+            tipo_art = col2.selectbox(
+                "Tipo de Movimento",
+                [
+                    "Entrada (Pensão)",
+                    "Entrada (Bolsa Família)",
+                    "Entrada (Extra Arthur)",
+                    "Resgate (Válvula Dívidas)",
+                ],
+            )
+            origem_art = col3.text_input("Origem / Destino", placeholder="Ex: Pensão mensal, Quitação dívida urgente...")
+            valor_art = col4.number_input("Valor (R$)", min_value=0.01, step=50.0, format="%.2f")
 
         if st.form_submit_button("💾 Registrar no Fundo Arthur", type="primary", use_container_width=True):
             if not origem_art.strip():
@@ -461,8 +529,8 @@ elif pagina_selecionada == "👶 Fundo Arthur":
 
     df_art = repo.ler_aba_df("Fundo_Arthur")
     if not df_art.empty:
-        with st.expander("📜 Histórico Completo de Lançamentos", expanded=True):
-            st.dataframe(df_art, use_container_width=True, hide_index=True)
+        st.subheader("Histórico Completo de Lançamentos")
+        st.dataframe(df_art, use_container_width=True, hide_index=True)
 
 
 # ==============================================================================
@@ -562,19 +630,33 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
     st.divider()
     with st.form("form_atelie", clear_on_submit=True):
         st.subheader("Novo Lançamento do Ateliê")
-        c1, c2, c3, c4 = st.columns(4)
-        data_a = c1.date_input("Data", value=date.today())
-        mov_a = c2.selectbox("Movimento", ["Entrada", "Saída"])
-        cat_a = c3.selectbox(
-            "Categoria / Serviço",
-            ["Facção / Lote", "Conserto / Ajuste", "Sob Medida", "Despesa Fixa / Manutenção", "Insumos / Aviamentos"],
-        )
-        cliente_a = c4.text_input("Contratante / Fornecedor", placeholder="Ex: Loja X, Cliente Maria...")
+        if modo_celular:
+            c1, c2 = st.columns(2)
+            data_a = c1.date_input("Data", value=date.today())
+            mov_a = c2.selectbox("Movimento", ["Entrada", "Saída"])
+            cat_a = st.selectbox(
+                "Categoria / Serviço",
+                ["Facção / Lote", "Conserto / Ajuste", "Sob Medida", "Despesa Fixa / Manutenção", "Insumos / Aviamentos"],
+            )
+            cliente_a = st.text_input("Contratante / Fornecedor", placeholder="Ex: Loja X, Cliente Maria...")
+            c3, c4 = st.columns(2)
+            qtd_a = c3.number_input("Qtd de Peças", min_value=1.0, value=1.0, step=1.0)
+            unit_a = c4.number_input("Valor Unitário (R$)", min_value=0.01, step=5.0, format="%.2f")
+            status_a = st.selectbox("Status Pagamento", ["Recebido", "A Receber", "Pago", "Pendente"])
+        else:
+            c1, c2, c3, c4 = st.columns(4)
+            data_a = c1.date_input("Data", value=date.today())
+            mov_a = c2.selectbox("Movimento", ["Entrada", "Saída"])
+            cat_a = c3.selectbox(
+                "Categoria / Serviço",
+                ["Facção / Lote", "Conserto / Ajuste", "Sob Medida", "Despesa Fixa / Manutenção", "Insumos / Aviamentos"],
+            )
+            cliente_a = c4.text_input("Contratante / Fornecedor", placeholder="Ex: Loja X, Cliente Maria...")
 
-        c5, c6, c7 = st.columns(3)
-        qtd_a = c5.number_input("Quantidade de Peças", min_value=1.0, value=1.0, step=1.0)
-        unit_a = c6.number_input("Valor Unitário (R$)", min_value=0.01, step=5.0, format="%.2f")
-        status_a = c7.selectbox("Status Pagamento", ["Recebido", "A Receber", "Pago", "Pendente"])
+            c5, c6, c7 = st.columns(3)
+            qtd_a = c5.number_input("Quantidade de Peças", min_value=1.0, value=1.0, step=1.0)
+            unit_a = c6.number_input("Valor Unitário (R$)", min_value=0.01, step=5.0, format="%.2f")
+            status_a = c7.selectbox("Status Pagamento", ["Recebido", "A Receber", "Pago", "Pendente"])
 
         obs_a = st.text_input("Observação (opcional)")
         if st.form_submit_button("💾 Registrar no Ateliê", type="primary", use_container_width=True):
@@ -602,16 +684,14 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
         df_atl_mes = df_atl[df_atl["Mes_Ref"] == mes_atl]
         if df_atl_mes.empty:
             st.info("Nenhuma movimentação no Ateliê neste mês.")
-        else:
+        elif modo_celular:
             for _, r in df_atl_mes.iloc[::-1].iterrows():
                 icone = "🟢" if r.get("Movimento") == "Entrada" else "🔴"
                 with st.container(border=True):
-                    a1, a2 = st.columns([3, 2])
-                    a1.markdown(f"{icone} **{r.get('Contratante_Cliente', '')}** ({r.get('Categoria_Servico', '')})")
-                    a2.markdown(f"**{r.get('Valor_Total', '')}** ({r.get('Status_Pagamento', '')})")
-                    st.caption(f"{r.get('Data', '')} • {r.get('Qtd_Pecas', '')} pç × {r.get('Valor_Unitario', '')}")
-            with st.expander("📊 Ver tabela completa"):
-                st.dataframe(df_atl_mes, use_container_width=True, hide_index=True)
+                    st.markdown(f"{icone} **{r.get('Contratante_Cliente', '')}** — **{r.get('Valor_Total', '')}** ({r.get('Status_Pagamento', '')})")
+                    st.caption(f"{r.get('Data', '')} • {r.get('Categoria_Servico', '')} • {r.get('Qtd_Pecas', '')} pç × {r.get('Valor_Unitario', '')}")
+        else:
+            st.dataframe(df_atl_mes, use_container_width=True, hide_index=True)
 
 
 # ==============================================================================
@@ -651,11 +731,19 @@ elif pagina_selecionada == "🔐 Admin: Ponto & Fechamento":
         teve_almoco = st.checkbox("Teve parada para almoço?", value=True)
 
         if teve_almoco:
-            h1, h2, h3, h4 = st.columns(4)
-            ent_p = h1.time_input("1. Entrada", value=time(8, 0), step=300)
-            alm_sai_p = h2.time_input("2. Parada Almoço", value=time(11, 0), step=300)
-            alm_vol_p = h3.time_input("3. Volta Almoço", value=time(12, 0), step=300)
-            sai_p = h4.time_input("4. Saída Final", value=time(17, 0), step=300)
+            if modo_celular:
+                h1, h2 = st.columns(2)
+                ent_p = h1.time_input("1. Entrada", value=time(8, 0), step=300)
+                alm_sai_p = h2.time_input("2. Parada Almoço", value=time(11, 0), step=300)
+                h3, h4 = st.columns(2)
+                alm_vol_p = h3.time_input("3. Volta Almoço", value=time(12, 0), step=300)
+                sai_p = h4.time_input("4. Saída Final", value=time(17, 0), step=300)
+            else:
+                h1, h2, h3, h4 = st.columns(4)
+                ent_p = h1.time_input("1. Entrada", value=time(8, 0), step=300)
+                alm_sai_p = h2.time_input("2. Parada Almoço", value=time(11, 0), step=300)
+                alm_vol_p = h3.time_input("3. Volta Almoço", value=time(12, 0), step=300)
+                sai_p = h4.time_input("4. Saída Final", value=time(17, 0), step=300)
         else:
             h1, h2 = st.columns(2)
             ent_p = h1.time_input("1. Entrada", value=time(8, 0), step=300)
