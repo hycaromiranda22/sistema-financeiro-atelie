@@ -611,7 +611,7 @@ elif pagina_selecionada == "🎯 Metas e Sonhos":
 
 
 # ==============================================================================
-# PÁGINA 5: ATELIÊ (PRODUÇÃO & CAIXA OPERACIONAL)
+# PÁGINA 5: ATELIÊ (PRODUÇÃO & CAIXA OPERACIONAL + ATUALIZAÇÃO DE STATUS)
 # ==============================================================================
 elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
     st.header("✂️ Ateliê — Produção e Fluxo de Caixa")
@@ -623,61 +623,151 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
     fecho = mod_atelie.calcular_fechamento_atelie(mes_atl)
     k1, k2, k3, k4 = st.columns(4)
     k1.metric("Faturamento Recebido", formatar_brl(fecho["faturamento_recebido"]))
-    k2.metric("A Receber", formatar_brl(fecho["faturamento_a_receber"]))
+    k2.metric("A Receber (no mês)", formatar_brl(fecho["faturamento_a_receber"]))
     k3.metric("Custos Fixos / Manutenção", formatar_brl(fecho["custos_fixos_manutencao"]))
     k4.metric("Pró-labore Liberado (Horas)", formatar_brl(fecho["salario_liberado"]), f"{fecho['pct_meta_horas']}% da meta")
 
     st.divider()
-    with st.form("form_atelie", clear_on_submit=True):
-        st.subheader("Novo Lançamento do Ateliê")
-        if modo_celular:
-            c1, c2 = st.columns(2)
-            data_a = c1.date_input("Data", value=date.today())
-            mov_a = c2.selectbox("Movimento", ["Entrada", "Saída"])
-            cat_a = st.selectbox(
-                "Categoria / Serviço",
-                ["Facção / Lote", "Conserto / Ajuste", "Sob Medida", "Despesa Fixa / Manutenção", "Insumos / Aviamentos"],
-            )
-            cliente_a = st.text_input("Contratante / Fornecedor", placeholder="Ex: Loja X, Cliente Maria...")
-            c3, c4 = st.columns(2)
-            qtd_a = c3.number_input("Qtd de Peças", min_value=1.0, value=1.0, step=1.0)
-            unit_a = c4.number_input("Valor Unitário (R$)", min_value=0.01, step=5.0, format="%.2f")
-            status_a = st.selectbox("Status Pagamento", ["Recebido", "A Receber", "Pago", "Pendente"])
+
+    qtd_pendentes_geral = 0
+    if not df_atl.empty and "Status_Pagamento" in df_atl.columns:
+        df_em_aberto = df_atl[df_atl["Status_Pagamento"].isin(["A Receber", "Pendente"])]
+        qtd_pendentes_geral = len(df_em_aberto)
+    else:
+        df_em_aberto = pd.DataFrame()
+
+    titulo_aba_baixa = (
+        f"✅ Atualizar Status ({qtd_pendentes_geral} em aberto)"
+        if qtd_pendentes_geral > 0
+        else "✅ Atualizar Status (A Receber / Pendente)"
+    )
+
+    tab_novo_atl, tab_baixa_atl = st.tabs(["➕ Novo Lançamento", titulo_aba_baixa])
+
+    with tab_novo_atl:
+        mov_a = st.radio(
+            "Tipo de Lançamento",
+            ["Entrada", "Saída"],
+            horizontal=True,
+            key="radio_mov_atelie",
+        )
+
+        if mov_a == "Entrada":
+            opcoes_cat = ["Facção / Lote", "Conserto / Ajuste", "Sob Medida", "Outros Serviços"]
+            opcoes_status = ["Recebido", "A Receber"]
+            label_parte = "Contratante / Cliente"
+            placeholder_parte = "Ex: Loja X, Cliente Maria..."
         else:
-            c1, c2, c3, c4 = st.columns(4)
-            data_a = c1.date_input("Data", value=date.today())
-            mov_a = c2.selectbox("Movimento", ["Entrada", "Saída"])
-            cat_a = c3.selectbox(
-                "Categoria / Serviço",
-                ["Facção / Lote", "Conserto / Ajuste", "Sob Medida", "Despesa Fixa / Manutenção", "Insumos / Aviamentos"],
-            )
-            cliente_a = c4.text_input("Contratante / Fornecedor", placeholder="Ex: Loja X, Cliente Maria...")
+            opcoes_cat = ["Despesa Fixa / Manutenção", "Insumos / Aviamentos", "Embalagens / Frete", "Outros Custos"]
+            opcoes_status = ["Pago", "Pendente"]
+            label_parte = "Fornecedor / Destino"
+            placeholder_parte = "Ex: Armarinho, Energia, Manutenção..."
 
-            c5, c6, c7 = st.columns(3)
-            qtd_a = c5.number_input("Quantidade de Peças", min_value=1.0, value=1.0, step=1.0)
-            unit_a = c6.number_input("Valor Unitário (R$)", min_value=0.01, step=5.0, format="%.2f")
-            status_a = c7.selectbox("Status Pagamento", ["Recebido", "A Receber", "Pago", "Pendente"])
-
-        obs_a = st.text_input("Observação (opcional)")
-        if st.form_submit_button("💾 Registrar no Ateliê", type="primary", use_container_width=True):
-            if not cliente_a.strip():
-                st.warning("Informe o contratante ou fornecedor.")
+        with st.form("form_atelie", clear_on_submit=True):
+            if modo_celular:
+                c1, c2 = st.columns(2)
+                data_a = c1.date_input("Data", value=date.today())
+                status_a = c2.selectbox("Status", opcoes_status)
+                cat_a = st.selectbox("Categoria / Serviço", opcoes_cat)
+                cliente_a = st.text_input(label_parte, placeholder=placeholder_parte)
+                c3, c4 = st.columns(2)
+                qtd_a = c3.number_input("Qtd de Peças", min_value=1.0, value=1.0, step=1.0)
+                unit_a = c4.number_input("Valor Unitário (R$)", min_value=0.01, step=5.0, format="%.2f")
             else:
-                try:
-                    atl_id = mod_atelie.lancar_atelie(
-                        data_mov=data_a,
-                        movimento=mov_a,
-                        categoria_servico=cat_a,
-                        contratante=cliente_a.strip(),
-                        qtd_pecas=qtd_a,
-                        valor_unitario=unit_a,
-                        status_pagamento=status_a,
-                        observacao=obs_a.strip(),
-                    )
-                    st.success(f"Registro {atl_id} salvo no Ateliê!")
-                    st.rerun()
-                except Exception as e:
-                    st.error(f"Erro ao salvar no Ateliê: {e}")
+                c1, c2, c3, c4 = st.columns(4)
+                data_a = c1.date_input("Data", value=date.today())
+                cat_a = c2.selectbox("Categoria / Serviço", opcoes_cat)
+                cliente_a = c3.text_input(label_parte, placeholder=placeholder_parte)
+                status_a = c4.selectbox("Status", opcoes_status)
+
+                c5, c6, c7 = st.columns([1, 1, 2])
+                qtd_a = c5.number_input("Quantidade de Peças", min_value=1.0, value=1.0, step=1.0)
+                unit_a = c6.number_input("Valor Unitário (R$)", min_value=0.01, step=5.0, format="%.2f")
+                obs_a = c7.text_input("Observação (opcional)")
+
+            if modo_celular:
+                obs_a = st.text_input("Observação (opcional)")
+
+            if st.form_submit_button("💾 Registrar no Ateliê", type="primary", use_container_width=True):
+                if not cliente_a.strip():
+                    st.warning(f"Informe o {label_parte.lower()}.")
+                else:
+                    try:
+                        atl_id = mod_atelie.lancar_atelie(
+                            data_mov=data_a,
+                            movimento=mov_a,
+                            categoria_servico=cat_a,
+                            contratante=cliente_a.strip(),
+                            qtd_pecas=qtd_a,
+                            valor_unitario=unit_a,
+                            status_pagamento=status_a,
+                            observacao=obs_a.strip(),
+                        )
+                        st.success(f"Registro {atl_id} salvo no Ateliê!")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Erro ao salvar no Ateliê: {e}")
+
+    with tab_baixa_atl:
+        if df_em_aberto.empty:
+            st.info("Nenhum lançamento 'A Receber' ou 'Pendente' em aberto no momento.")
+        else:
+            total_a_receber_geral = sum(
+                parse_brl_float(r["Valor_Total"])
+                for _, r in df_em_aberto.iterrows()
+                if str(r.get("Status_Pagamento", "")).strip() == "A Receber"
+            )
+            total_pendente_geral = sum(
+                parse_brl_float(r["Valor_Total"])
+                for _, r in df_em_aberto.iterrows()
+                if str(r.get("Status_Pagamento", "")).strip() == "Pendente"
+            )
+
+            b1, b2 = st.columns(2)
+            b1.metric("Total A Receber (Geral)", formatar_brl(total_a_receber_geral))
+            b2.metric("Total Saídas Pendentes (Geral)", formatar_brl(total_pendente_geral))
+
+            mapa_abertos = {}
+            for _, r in df_em_aberto.iterrows():
+                rotulo = (
+                    f"{r['ID']} | {r['Data']} | {r['Contratante_Cliente']} "
+                    f"({r['Categoria_Servico']}) — {r['Valor_Total']} [{r['Status_Pagamento']}]"
+                )
+                mapa_abertos[rotulo] = r
+
+            item_escolhido = st.selectbox("Selecione o Lançamento para Atualizar", list(mapa_abertos.keys()))
+            reg_sel = mapa_abertos[item_escolhido]
+            mov_reg = str(reg_sel.get("Movimento", "Entrada")).strip()
+
+            with st.form("form_atualizar_status_atelie"):
+                if mov_reg == "Entrada":
+                    novo_status_sel = st.selectbox("Novo Status", ["Recebido", "A Receber"])
+                else:
+                    novo_status_sel = st.selectbox("Novo Status", ["Pago", "Pendente"])
+
+                atualizar_data = st.checkbox(
+                    "Atualizar a data para o dia em que o dinheiro entrou/saiu do caixa (entra no fechamento do mês atual)",
+                    value=True,
+                )
+                c_dt, c_ob = st.columns([1, 2])
+                data_baixa = c_dt.date_input("Data do Recebimento / Pagamento", value=date.today())
+                obs_baixa = c_ob.text_input(
+                    "Observação da baixa (opcional)",
+                    placeholder="Ex: Pago via Pix, Recebido na entrega...",
+                )
+
+                if st.form_submit_button("✅ Confirmar Atualização de Status", type="primary", use_container_width=True):
+                    try:
+                        mod_atelie.atualizar_status_atelie(
+                            atl_id=str(reg_sel["ID"]).strip(),
+                            novo_status=novo_status_sel,
+                            data_efetiva=data_baixa if atualizar_data else None,
+                            observacao_extra=obs_baixa,
+                        )
+                        st.success(f"Status de {reg_sel['ID']} atualizado para '{novo_status_sel}'!")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Erro ao atualizar status: {e}")
 
     if not df_atl.empty:
         st.subheader(f"Movimentações do Ateliê em {mes_atl}")

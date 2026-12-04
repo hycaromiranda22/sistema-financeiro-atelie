@@ -69,7 +69,7 @@ class ModuloAtelieAdmin:
         self.repo = repo
 
     # --------------------------------------------------------------------------
-    # 1. PRODUÇÃO E CAIXA DO ATELIÊ (OPERAÇÃO)
+    # 1. PRODUÇÃO E CAIXA DO ATELIÊ (OPERAÇÃO E BAIXA DE STATUS)
     # --------------------------------------------------------------------------
     def lancar_atelie(
         self,
@@ -101,6 +101,43 @@ class ModuloAtelieAdmin:
         }
         self.repo.atualizar_celulas_linha("Atelie_Producao_Caixa", linha, mapa)
         return novo_id
+
+    def atualizar_status_atelie(
+        self,
+        atl_id: str,
+        novo_status: str,
+        data_efetiva: Optional[date] = None,
+        observacao_extra: str = "",
+    ) -> str:
+        """Atualiza o Status_Pagamento (ex: 'A Receber' -> 'Recebido' ou 'Pendente' -> 'Pago')."""
+        ws = self.repo.sheet.worksheet("Atelie_Producao_Caixa")
+        valores = ws.get_all_values()
+
+        for idx in range(1, len(valores)):
+            row = valores[idx]
+            if row and str(row[0]).strip() == atl_id:
+                linha_idx = idx + 1
+                mes_original = str(row[2]).strip() if len(row) > 2 else ""
+                if mes_original:
+                    self.repo.verificar_mes_aberto(mes_original)
+
+                mapa: Dict[str, Any] = {"J": novo_status}
+
+                if data_efetiva is not None:
+                    nova_data_iso = formatar_data_iso(data_efetiva)
+                    novo_mes_ref = extrair_mes_ref(nova_data_iso)
+                    self.repo.verificar_mes_aberto(novo_mes_ref)
+                    mapa["B"] = nova_data_iso
+
+                obs_atual = str(row[10]).strip() if len(row) > 10 else ""
+                if observacao_extra.strip():
+                    nova_obs = f"{obs_atual} | {observacao_extra.strip()}" if obs_atual else observacao_extra.strip()
+                    mapa["K"] = nova_obs
+
+                self.repo.atualizar_celulas_linha("Atelie_Producao_Caixa", linha_idx, mapa)
+                return atl_id
+
+        raise ValueError(f"Lançamento '{atl_id}' não encontrado na aba Atelie_Producao_Caixa.")
 
     # --------------------------------------------------------------------------
     # 2. REGISTO DIÁRIO DE PONTO COM HORÁRIOS (EXCLUSIVO ADMINISTRADOR)
