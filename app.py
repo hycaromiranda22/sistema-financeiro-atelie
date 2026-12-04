@@ -644,51 +644,64 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
 
     tab_novo_atl, tab_baixa_atl = st.tabs(["➕ Novo Lançamento", titulo_aba_baixa])
 
+    if "atl_form_seq" not in st.session_state:
+        st.session_state.atl_form_seq = 0
+    seq = st.session_state.atl_form_seq
+
     with tab_novo_atl:
-        mov_a = st.radio(
-            "Tipo de Lançamento",
-            ["Entrada", "Saída"],
-            horizontal=True,
-            key="radio_mov_atelie",
-        )
-
-        if mov_a == "Entrada":
-            opcoes_cat = ["Facção / Lote", "Conserto / Ajuste", "Sob Medida", "Outros Serviços"]
-            opcoes_status = ["Recebido", "A Receber"]
-            label_parte = "Contratante / Cliente"
-            placeholder_parte = "Ex: Loja X, Cliente Maria..."
-        else:
-            opcoes_cat = ["Despesa Fixa / Manutenção", "Insumos / Aviamentos", "Embalagens / Frete", "Outros Custos"]
-            opcoes_status = ["Pago", "Pendente"]
-            label_parte = "Fornecedor / Destino"
-            placeholder_parte = "Ex: Armarinho, Energia, Manutenção..."
-
-        with st.form("form_atelie", clear_on_submit=True):
+        with st.container(border=True):
             if modo_celular:
                 c1, c2 = st.columns(2)
-                data_a = c1.date_input("Data", value=date.today())
-                status_a = c2.selectbox("Status", opcoes_status)
-                cat_a = st.selectbox("Categoria / Serviço", opcoes_cat)
-                cliente_a = st.text_input(label_parte, placeholder=placeholder_parte)
+                data_a = c1.date_input("Data", value=date.today(), key=f"atl_data_{seq}")
+                mov_a = c2.selectbox("Movimento", ["Entrada", "Saída"], key=f"atl_mov_{seq}")
+
+                if mov_a == "Entrada":
+                    opcoes_cat = ["Facção / Lote", "Conserto / Ajuste", "Sob Medida", "Outros Serviços"]
+                    opcoes_status = ["Recebido", "A Receber"]
+                    label_parte = "Contratante / Cliente"
+                    placeholder_parte = "Ex: Loja X, Cliente Maria..."
+                else:
+                    opcoes_cat = ["Despesa Fixa / Manutenção", "Insumos / Aviamentos", "Embalagens / Frete", "Outros Custos"]
+                    opcoes_status = ["Pago", "Pendente"]
+                    label_parte = "Fornecedor / Destino"
+                    placeholder_parte = "Ex: Armarinho, Energia, Manutenção..."
+
                 c3, c4 = st.columns(2)
-                qtd_a = c3.number_input("Qtd de Peças", min_value=1.0, value=1.0, step=1.0)
-                unit_a = c4.number_input("Valor Unitário (R$)", min_value=0.01, step=5.0, format="%.2f")
+                cat_a = c3.selectbox("Categoria / Serviço", opcoes_cat, key=f"atl_cat_{mov_a}_{seq}")
+                status_a = c4.selectbox("Status", opcoes_status, key=f"atl_st_{mov_a}_{seq}")
+
+                cliente_a = st.text_input(label_parte, placeholder=placeholder_parte, key=f"atl_cli_{seq}")
+
+                c5, c6 = st.columns(2)
+                qtd_a = c5.number_input("Qtd de Peças", min_value=1.0, value=1.0, step=1.0, key=f"atl_qtd_{seq}")
+                unit_a = c6.number_input("Valor Unitário (R$)", min_value=0.01, step=5.0, format="%.2f", key=f"atl_unit_{seq}")
+                obs_a = st.text_input("Observação (opcional)", key=f"atl_obs_{seq}")
             else:
-                c1, c2, c3, c4 = st.columns(4)
-                data_a = c1.date_input("Data", value=date.today())
-                cat_a = c2.selectbox("Categoria / Serviço", opcoes_cat)
-                cliente_a = c3.text_input(label_parte, placeholder=placeholder_parte)
-                status_a = c4.selectbox("Status", opcoes_status)
+                c1, c2, c3, c4, c5 = st.columns([1.2, 1.1, 1.5, 1.8, 1.2])
+                data_a = c1.date_input("Data", value=date.today(), key=f"atl_data_{seq}")
+                mov_a = c2.selectbox("Movimento", ["Entrada", "Saída"], key=f"atl_mov_{seq}")
 
-                c5, c6, c7 = st.columns([1, 1, 2])
-                qtd_a = c5.number_input("Quantidade de Peças", min_value=1.0, value=1.0, step=1.0)
-                unit_a = c6.number_input("Valor Unitário (R$)", min_value=0.01, step=5.0, format="%.2f")
-                obs_a = c7.text_input("Observação (opcional)")
+                if mov_a == "Entrada":
+                    opcoes_cat = ["Facção / Lote", "Conserto / Ajuste", "Sob Medida", "Outros Serviços"]
+                    opcoes_status = ["Recebido", "A Receber"]
+                    label_parte = "Contratante / Cliente"
+                    placeholder_parte = "Ex: Loja X, Cliente Maria..."
+                else:
+                    opcoes_cat = ["Despesa Fixa / Manutenção", "Insumos / Aviamentos", "Embalagens / Frete", "Outros Custos"]
+                    opcoes_status = ["Pago", "Pendente"]
+                    label_parte = "Fornecedor / Destino"
+                    placeholder_parte = "Ex: Armarinho, Energia, Manutenção..."
 
-            if modo_celular:
-                obs_a = st.text_input("Observação (opcional)")
+                cat_a = c3.selectbox("Categoria / Serviço", opcoes_cat, key=f"atl_cat_{mov_a}_{seq}")
+                cliente_a = c4.text_input(label_parte, placeholder=placeholder_parte, key=f"atl_cli_{seq}")
+                status_a = c5.selectbox("Status", opcoes_status, key=f"atl_st_{mov_a}_{seq}")
 
-            if st.form_submit_button("💾 Registrar no Ateliê", type="primary", use_container_width=True):
+                c6, c7, c8 = st.columns([1, 1, 2])
+                qtd_a = c6.number_input("Quantidade de Peças", min_value=1.0, value=1.0, step=1.0, key=f"atl_qtd_{seq}")
+                unit_a = c7.number_input("Valor Unitário (R$)", min_value=0.01, step=5.0, format="%.2f", key=f"atl_unit_{seq}")
+                obs_a = c8.text_input("Observação (opcional)", key=f"atl_obs_{seq}")
+
+            if st.button("💾 Registrar no Ateliê", type="primary", use_container_width=True, key=f"atl_btn_{seq}"):
                 if not cliente_a.strip():
                     st.warning(f"Informe o {label_parte.lower()}.")
                 else:
@@ -703,6 +716,7 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                             status_pagamento=status_a,
                             observacao=obs_a.strip(),
                         )
+                        st.session_state.atl_form_seq += 1
                         st.success(f"Registro {atl_id} salvo no Ateliê!")
                         st.rerun()
                     except Exception as e:
