@@ -1,11 +1,15 @@
-from datetime import date, time
+from datetime import date, datetime, time
 import streamlit as st
 import pandas as pd
 
 from conexao_sheets import PlanilhaFinanceiraRepo, parse_brl_float
 from modulo_casa_dividas import ModuloCasaDividas
 from modulo_arthur_metas import ModuloArthurMetas
-from modulo_atelie_admin import ModuloAtelieAdmin, calcular_jornada_diaria
+from modulo_atelie_admin import (
+    ModuloAtelieAdmin,
+    STATUS_PRODUCAO_OPCOES,
+    calcular_jornada_diaria,
+)
 
 # ==============================================================================
 # CONFIGURAÇÃO DA PÁGINA (PADRÃO DESKTOP COM OPÇÃO DE MODO CELULAR)
@@ -60,15 +64,42 @@ def formatar_brl(valor: float) -> str:
     return f"R$ {valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
+def formatar_data_br(data_str: str) -> str:
+    s = str(data_str).strip()[:10]
+    if len(s) == 10 and s[4] == "-" and s[7] == "-":
+        return f"{s[8:10]}/{s[5:7]}/{s[0:4]}"
+    return s if s else "-"
+
+
+def parse_data_segura(data_str: str):
+    s = str(data_str).strip()[:10]
+    try:
+        return datetime.strptime(s, "%Y-%m-%d").date()
+    except Exception:
+        return None
+
+
 def listar_meses_disponiveis(*dfs) -> list:
-    base = ["2027-01", "2027-02", "2027-03", "2026-12"]
+    base = ["2026-12", "2027-01", "2027-02", "2027-03"]
     for df in dfs:
         if df is not None and not df.empty and "Mes_Ref" in df.columns:
             for m in sorted(df["Mes_Ref"].dropna().unique().tolist(), reverse=True):
-                m_str = str(m).strip()
+                m_str = str(m).strip()[:7]
                 if m_str and m_str not in base:
                     base.insert(0, m_str)
     return base
+
+
+def listar_colaboradores_ativos(df_equipe: pd.DataFrame) -> list:
+    if df_equipe is None or df_equipe.empty or "Nome" not in df_equipe.columns:
+        return ["Daynna"]
+    if "Status" in df_equipe.columns:
+        ativos = df_equipe[df_equipe["Status"].astype(str).str.strip() == "Ativo"]["Nome"].tolist()
+        ativos = [str(n).strip() for n in ativos if str(n).strip()]
+        if ativos:
+            return ativos
+    todos = [str(n).strip() for n in df_equipe["Nome"].tolist() if str(n).strip()]
+    return todos if todos else ["Daynna"]
 
 
 # ==============================================================================
@@ -611,53 +642,169 @@ elif pagina_selecionada == "🎯 Metas e Sonhos":
 
 
 # ==============================================================================
-# PÁGINA 5: ATELIÊ (PRODUÇÃO & CAIXA OPERACIONAL + ATUALIZAÇÃO DE STATUS)
+# PÁGINA 5: ATELIÊ (PRODUÇÃO, ENCOMENDAS, PRODUTIVIDADE & CAIXA)
 # ==============================================================================
 elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
-    st.header("✂️ Ateliê — Produção e Fluxo de Caixa")
+    st.header("✂️ Ateliê — Produção, Encomendas & Caixa")
+
+    with st.expander("📖 Legenda e Guia Rápido de Lançamento (Clique para ver exemplos)", expanded=False):
+        st.markdown(
+            """
+            **1. Regra de Ouro:** todo pedido deve ser lançado **no dia em que a encomenda chega**, separando o **Dinheiro** (caixa) da **Costura** (andamento da peça):
+            * **Status Financeiro:** `Recebido` (dinheiro já entrou no caixa) | `A Receber` (cliente vai pagar na entrega/prazo) | `Pago` / `Pendente` (saídas e compras).
+            * **Status da Encomenda:** `A Fazer` (na fila) $\\rightarrow$ `Em Produção` (costurando) $\\rightarrow$ `Pronta (Aguardando Retirada)` $\\rightarrow$ `Entregue`.
+            """
+        )
+        df_guia = pd.DataFrame(
+            [
+                {
+                    "Situação no Ateliê": "Encomenda paga adiantada (Pix/dinheiro) antes de costurar",
+                    "Data Lançamento": "Hoje",
+                    "Prazo Entrega": "Data combinada",
+                    "Status Financeiro": "Recebido",
+                    "Status Encomenda": "A Fazer",
+                },
+                {
+                    "Situação no Ateliê": "Encomenda para pagar somente quando buscar",
+                    "Data Lançamento": "Hoje",
+                    "Prazo Entrega": "Data combinada",
+                    "Status Financeiro": "A Receber",
+                    "Status Encomenda": "A Fazer",
+                },
+                {
+                    "Situação no Ateliê": "Peça ficou pronta, avisou cliente, aguardando buscar",
+                    "Data Lançamento": "Mantém",
+                    "Prazo Entrega": "Data combinada",
+                    "Status Financeiro": "A Receber",
+                    "Status Encomenda": "Pronta (Aguardando Retirada)",
+                },
+                {
+                    "Situação no Ateliê": "Cliente buscou e pagou na hora",
+                    "Data Lançamento": "Hoje (se entrou hoje)",
+                    "Prazo Entrega": "Data combinada",
+                    "Status Financeiro": "Recebido",
+                    "Status Encomenda": "Entregue",
+                },
+                {
+                    "Situação no Ateliê": "Lote entregue para loja parceira (paga no dia 15)",
+                    "Data Lançamento": "Mantém (atualiza no pgto)",
+                    "Prazo Entrega": "Data entrega",
+                    "Status Financeiro": "A Receber",
+                    "Status Encomenda": "Entregue",
+                },
+                {
+                    "Situação no Ateliê": "Compra de linhas/aviamentos ou conta fixa (Saída)",
+                    "Data Lançamento": "Hoje",
+                    "Prazo Entrega": "-",
+                    "Status Financeiro": "Pago ou Pendente",
+                    "Status Encomenda": "-",
+                },
+            ]
+        )
+        st.dataframe(df_guia, use_container_width=True, hide_index=True)
 
     df_atl = repo.ler_aba_df("Atelie_Producao_Caixa")
-    meses_atl = listar_meses_disponiveis(df_atl)
-    mes_atl = st.selectbox("Mês de Referência do Ateliê", meses_atl)
+    df_equipe = repo.ler_aba_df("Admin_Equipe")
+    nomes_ativos = listar_colaboradores_ativos(df_equipe)
 
-    fecho = mod_atelie.calcular_fechamento_atelie(mes_atl)
+    meses_atl = listar_meses_disponiveis(df_atl)
+    c_top1, c_top2 = st.columns([1, 1])
+    mes_atl = c_top1.selectbox("Mês de Referência do Ateliê", meses_atl)
+    colab_prod = c_top2.selectbox("Funcionária (Indicador de Produtividade)", nomes_ativos)
+
+    fecho = mod_atelie.calcular_fechamento_atelie(mes_atl, colaborador=colab_prod)
     k1, k2, k3, k4 = st.columns(4)
     k1.metric("Faturamento Recebido", formatar_brl(fecho["faturamento_recebido"]))
     k2.metric("A Receber (no mês)", formatar_brl(fecho["faturamento_a_receber"]))
     k3.metric("Custos Fixos / Manutenção", formatar_brl(fecho["custos_fixos_manutencao"]))
     k4.metric("Pró-labore Liberado (Horas)", formatar_brl(fecho["salario_liberado"]), f"{fecho['pct_meta_horas']}% da meta")
 
-    st.divider()
-
-    qtd_pendentes_geral = 0
-    if not df_atl.empty and "Status_Pagamento" in df_atl.columns:
-        df_em_aberto = df_atl[df_atl["Status_Pagamento"].isin(["A Receber", "Pendente"])]
-        qtd_pendentes_geral = len(df_em_aberto)
-    else:
-        df_em_aberto = pd.DataFrame()
-
-    titulo_aba_baixa = (
-        f"✅ Atualizar Status ({qtd_pendentes_geral} em aberto)"
-        if qtd_pendentes_geral > 0
-        else "✅ Atualizar Status (A Receber / Pendente)"
+    prod = mod_atelie.calcular_produtividade_equipe(mes_atl, colab_prod)
+    p1, p2, p3, p4 = st.columns(4)
+    p1.metric(
+        f"Peças Concluídas ({colab_prod})",
+        f"{prod['pecas_concluidas']:g} pç",
+        f"Produzido: {formatar_brl(prod['valor_produzido'])}",
+    )
+    p2.metric(
+        "Dias Trabalhados",
+        f"{prod['dias_trabalhados']} dias",
+        f"Base: {prod['origem_dias']}",
+    )
+    p3.metric(
+        "Média Diária (Peças)",
+        f"{prod['media_pecas_dia']:.2f} pç/dia",
+        f"Ritmo: {prod['pecas_por_hora']:.2f} pç/hora",
+    )
+    p4.metric(
+        "Média Diária (Valor)",
+        formatar_brl(prod["media_valor_dia"]),
+        f"{prod['pct_meta_diaria']}% da meta ({formatar_brl(prod['meta_diaria_ref'])})",
     )
 
-    tab_novo_atl, tab_baixa_atl = st.tabs(["➕ Novo Lançamento", titulo_aba_baixa])
+    st.divider()
+
+    if not df_atl.empty:
+        df_entradas = df_atl[df_atl["Movimento"].astype(str).str.strip() == "Entrada"].copy()
+        if "Status_Producao" in df_entradas.columns:
+            df_encomendas_abertas = df_entradas[
+                df_entradas["Status_Producao"].astype(str).str.strip().isin(
+                    ["A Fazer", "Em Produção", "Pronta (Aguardando Retirada)"]
+                )
+            ].copy()
+        else:
+            df_encomendas_abertas = pd.DataFrame()
+
+        df_fin_aberto = df_atl[
+            df_atl["Status_Pagamento"].astype(str).str.strip().isin(["A Receber", "Pendente"])
+        ].copy()
+    else:
+        df_entradas = pd.DataFrame()
+        df_encomendas_abertas = pd.DataFrame()
+        df_fin_aberto = pd.DataFrame()
+
+    titulo_tab_enc = (
+        f"📦 Encomendas, Prazos & WhatsApp ({len(df_encomendas_abertas)})"
+        if len(df_encomendas_abertas) > 0
+        else "📦 Encomendas, Prazos & WhatsApp"
+    )
+    titulo_tab_fin = (
+        f"💰 Baixa Financeira ({len(df_fin_aberto)} em aberto)"
+        if len(df_fin_aberto) > 0
+        else "💰 Baixa Financeira (A Receber / Pendente)"
+    )
+
+    tab_novo_atl, tab_enc_atl, tab_baixa_atl = st.tabs(
+        ["➕ Novo Lançamento", titulo_tab_enc, titulo_tab_fin]
+    )
 
     if "atl_form_seq" not in st.session_state:
         st.session_state.atl_form_seq = 0
     seq = st.session_state.atl_form_seq
 
+    # --------------------------------------------------------------------------
+    # SUB-ABA 1: NOVO LANÇAMENTO (ENTRADA / ENCOMENDA OU SAÍDA)
+    # --------------------------------------------------------------------------
     with tab_novo_atl:
         with st.container(border=True):
             if modo_celular:
                 c1, c2 = st.columns(2)
-                data_a = c1.date_input("Data", value=date.today(), key=f"atl_data_{seq}")
-                mov_a = c2.selectbox("Movimento", ["Entrada", "Saída"], key=f"atl_mov_{seq}")
+                data_a = c1.date_input(
+                    "Data do Lançamento",
+                    value=date.today(),
+                    help="Data em que o pedido chegou ou o gasto ocorreu.",
+                    key=f"atl_data_{seq}",
+                )
+                mov_a = c2.selectbox(
+                    "Movimento",
+                    ["Entrada", "Saída"],
+                    help="Entrada = pedido/serviço de cliente | Saída = compra de material ou conta.",
+                    key=f"atl_mov_{seq}",
+                )
 
                 if mov_a == "Entrada":
                     opcoes_cat = ["Facção / Lote", "Conserto / Ajuste", "Sob Medida", "Outros Serviços"]
-                    opcoes_status = ["Recebido", "A Receber"]
+                    opcoes_status = ["A Receber", "Recebido"]
                     label_parte = "Contratante / Cliente"
                     placeholder_parte = "Ex: Loja X, Cliente Maria..."
                 else:
@@ -668,22 +815,62 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
 
                 c3, c4 = st.columns(2)
                 cat_a = c3.selectbox("Categoria / Serviço", opcoes_cat, key=f"atl_cat_{mov_a}_{seq}")
-                status_a = c4.selectbox("Status", opcoes_status, key=f"atl_st_{mov_a}_{seq}")
+                status_a = c4.selectbox(
+                    "Status Financeiro",
+                    opcoes_status,
+                    help="Recebido/Pago = já entrou ou saiu do caixa | A Receber/Pendente = ainda vai acontecer.",
+                    key=f"atl_st_{mov_a}_{seq}",
+                )
 
                 cliente_a = st.text_input(label_parte, placeholder=placeholder_parte, key=f"atl_cli_{seq}")
+
+                if mov_a == "Entrada":
+                    c_e1, c_e2 = st.columns(2)
+                    data_entrega_a = c_e1.date_input(
+                        "Prazo de Entrega",
+                        value=date.today(),
+                        help="Data prometida para entregar ou retirar o pedido.",
+                        key=f"atl_ent_{seq}",
+                    )
+                    prod_a = c_e2.selectbox(
+                        "Status da Encomenda",
+                        STATUS_PRODUCAO_OPCOES,
+                        help="A Fazer = na fila | Em Produção = costurando | Pronta = aguardando cliente | Entregue = finalizada.",
+                        key=f"atl_prod_{seq}",
+                    )
+                    resp_a = st.selectbox(
+                        "Responsável pela Produção",
+                        nomes_ativos,
+                        help="Funcionária que executará o pedido (usado na média diária de peças).",
+                        key=f"atl_resp_{seq}",
+                    )
+                else:
+                    data_entrega_a = None
+                    prod_a = "-"
+                    resp_a = "-"
 
                 c5, c6 = st.columns(2)
                 qtd_a = c5.number_input("Qtd de Peças", min_value=1.0, value=1.0, step=1.0, key=f"atl_qtd_{seq}")
                 unit_a = c6.number_input("Valor Unitário (R$)", min_value=0.01, step=5.0, format="%.2f", key=f"atl_unit_{seq}")
-                obs_a = st.text_input("Observação (opcional)", key=f"atl_obs_{seq}")
+                obs_a = st.text_input("Observação / Detalhes da Peça", placeholder="Ex: Barra de calça jeans, zíper...", key=f"atl_obs_{seq}")
             else:
                 c1, c2, c3, c4, c5 = st.columns([1.2, 1.1, 1.5, 1.8, 1.2])
-                data_a = c1.date_input("Data", value=date.today(), key=f"atl_data_{seq}")
-                mov_a = c2.selectbox("Movimento", ["Entrada", "Saída"], key=f"atl_mov_{seq}")
+                data_a = c1.date_input(
+                    "Data Lançamento",
+                    value=date.today(),
+                    help="Data em que o pedido chegou ou o gasto ocorreu.",
+                    key=f"atl_data_{seq}",
+                )
+                mov_a = c2.selectbox(
+                    "Movimento",
+                    ["Entrada", "Saída"],
+                    help="Entrada = pedido/serviço de cliente | Saída = compra de material ou conta.",
+                    key=f"atl_mov_{seq}",
+                )
 
                 if mov_a == "Entrada":
                     opcoes_cat = ["Facção / Lote", "Conserto / Ajuste", "Sob Medida", "Outros Serviços"]
-                    opcoes_status = ["Recebido", "A Receber"]
+                    opcoes_status = ["A Receber", "Recebido"]
                     label_parte = "Contratante / Cliente"
                     placeholder_parte = "Ex: Loja X, Cliente Maria..."
                 else:
@@ -694,12 +881,42 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
 
                 cat_a = c3.selectbox("Categoria / Serviço", opcoes_cat, key=f"atl_cat_{mov_a}_{seq}")
                 cliente_a = c4.text_input(label_parte, placeholder=placeholder_parte, key=f"atl_cli_{seq}")
-                status_a = c5.selectbox("Status", opcoes_status, key=f"atl_st_{mov_a}_{seq}")
+                status_a = c5.selectbox(
+                    "Status Financeiro",
+                    opcoes_status,
+                    help="Recebido/Pago = já entrou ou saiu do caixa | A Receber/Pendente = ainda vai acontecer.",
+                    key=f"atl_st_{mov_a}_{seq}",
+                )
 
-                c6, c7, c8 = st.columns([1, 1, 2])
+                if mov_a == "Entrada":
+                    ce1, ce2, ce3 = st.columns([1.2, 1.6, 1.4])
+                    data_entrega_a = ce1.date_input(
+                        "Prazo de Entrega",
+                        value=date.today(),
+                        help="Data prometida para entregar ou retirar o pedido.",
+                        key=f"atl_ent_{seq}",
+                    )
+                    prod_a = ce2.selectbox(
+                        "Status da Encomenda",
+                        STATUS_PRODUCAO_OPCOES,
+                        help="A Fazer = na fila | Em Produção = costurando | Pronta = aguardando cliente | Entregue = finalizada.",
+                        key=f"atl_prod_{seq}",
+                    )
+                    resp_a = ce3.selectbox(
+                        "Responsável Produção",
+                        nomes_ativos,
+                        help="Funcionária que executará o pedido (usado na média diária de peças).",
+                        key=f"atl_resp_{seq}",
+                    )
+                else:
+                    data_entrega_a = None
+                    prod_a = "-"
+                    resp_a = "-"
+
+                c6, c7, c8 = st.columns([1, 1, 2.2])
                 qtd_a = c6.number_input("Quantidade de Peças", min_value=1.0, value=1.0, step=1.0, key=f"atl_qtd_{seq}")
                 unit_a = c7.number_input("Valor Unitário (R$)", min_value=0.01, step=5.0, format="%.2f", key=f"atl_unit_{seq}")
-                obs_a = c8.text_input("Observação (opcional)", key=f"atl_obs_{seq}")
+                obs_a = c8.text_input("Observação / Detalhes da Peça", placeholder="Ex: Barra de calça, ajuste cintura...", key=f"atl_obs_{seq}")
 
             if st.button("💾 Registrar no Ateliê", type="primary", use_container_width=True, key=f"atl_btn_{seq}"):
                 if not cliente_a.strip():
@@ -715,6 +932,9 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                             valor_unitario=unit_a,
                             status_pagamento=status_a,
                             observacao=obs_a.strip(),
+                            data_entrega=data_entrega_a,
+                            status_producao=prod_a,
+                            responsavel_producao=resp_a,
                         )
                         st.session_state.atl_form_seq += 1
                         st.success(f"Registro {atl_id} salvo no Ateliê!")
@@ -722,18 +942,246 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                     except Exception as e:
                         st.error(f"Erro ao salvar no Ateliê: {e}")
 
+    # --------------------------------------------------------------------------
+    # SUB-ABA 2: ENCOMENDAS, PRAZOS & GERADOR DE MENSAGEM WHATSAPP
+    # --------------------------------------------------------------------------
+    with tab_enc_atl:
+        hoje = date.today()
+        if df_encomendas_abertas.empty:
+            st.success("Nenhuma encomenda pendente na fila no momento!")
+        else:
+            atrasadas = 0
+            entregas_hoje = 0
+            prontas_retirada = 0
+            pecas_fila_total = 0.0
+
+            linhas_radar = []
+            for _, r in df_encomendas_abertas.iterrows():
+                st_p = str(r.get("Status_Producao", "A Fazer")).strip()
+                dt_ent = parse_data_segura(r.get("Data_Entrega", ""))
+                qtd_p = parse_brl_float(r.get("Qtd_Pecas", 0))
+                pecas_fila_total += qtd_p
+
+                if st_p == "Pronta (Aguardando Retirada)":
+                    prontas_retirada += 1
+                    alerta = "✅ Pronta p/ Retirada"
+                    ordem_urgencia = 2
+                elif dt_ent is not None and dt_ent < hoje:
+                    atrasadas += 1
+                    dias_atr = (hoje - dt_ent).days
+                    alerta = f"🔴 Atrasado ({dias_atr}d)"
+                    ordem_urgencia = 0
+                elif dt_ent is not None and dt_ent == hoje:
+                    entregas_hoje += 1
+                    alerta = "🟠 Entrega Hoje"
+                    ordem_urgencia = 1
+                elif dt_ent is not None and (dt_ent - hoje).days <= 3:
+                    dias_f = (dt_ent - hoje).days
+                    alerta = f"🟡 Em {dias_f} dia(s)"
+                    ordem_urgencia = 3
+                else:
+                    alerta = "🟢 No Prazo"
+                    ordem_urgencia = 4
+
+                linhas_radar.append(
+                    {
+                        "_ordem": ordem_urgencia,
+                        "_dt_sort": str(r.get("Data_Entrega", "9999-12-31")),
+                        "Prazo": alerta,
+                        "Entrega": formatar_data_br(r.get("Data_Entrega", "")),
+                        "ID": r.get("ID", ""),
+                        "Cliente": r.get("Contratante_Cliente", ""),
+                        "Serviço": r.get("Categoria_Servico", ""),
+                        "Peças": int(qtd_p) if qtd_p.is_integer() else qtd_p,
+                        "Total": r.get("Valor_Total", ""),
+                        "Encomenda": st_p,
+                        "Financeiro": r.get("Status_Pagamento", ""),
+                        "Responsável": r.get("Responsavel_Producao", ""),
+                    }
+                )
+
+            df_radar = pd.DataFrame(linhas_radar).sort_values(["_ordem", "_dt_sort"])
+
+            r1, r2, r3, r4 = st.columns(4)
+            r1.metric("Peças na Fila", f"{pecas_fila_total:g} pç", f"{len(df_radar)} pedido(s)")
+            r2.metric("Atrasadas", atrasadas)
+            r3.metric("Entregas Hoje", entregas_hoje)
+            r4.metric("Prontas p/ Retirada", prontas_retirada)
+
+            if modo_celular:
+                for _, item in df_radar.iterrows():
+                    with st.container(border=True):
+                        st.markdown(f"**{item['Prazo']}** — **{item['Cliente']}** ({item['Peças']} pç)")
+                        st.caption(
+                            f"{item['ID']} • Entrega: {item['Entrega']} • {item['Serviço']} • "
+                            f"{item['Encomenda']} • {item['Financeiro']} ({item['Total']}) • Resp: {item['Responsável']}"
+                        )
+            else:
+                st.dataframe(
+                    df_radar.drop(columns=["_ordem", "_dt_sort"]),
+                    use_container_width=True,
+                    hide_index=True,
+                )
+
+            st.divider()
+            st.subheader("🔄 Atualizar Andamento da Encomenda")
+            mapa_enc = {
+                f"{r['ID']} | Entrega {formatar_data_br(r.get('Data_Entrega', ''))} | {r['Contratante_Cliente']} ({r['Qtd_Pecas']} pç) — [{r.get('Status_Producao', 'A Fazer')}]": r
+                for _, r in df_encomendas_abertas.iterrows()
+            }
+            enc_escolhida = st.selectbox("Selecione a Encomenda", list(mapa_enc.keys()), key="sel_enc_upd")
+            reg_enc = mapa_enc[enc_escolhida]
+
+            st_prod_atual = str(reg_enc.get("Status_Producao", "A Fazer")).strip()
+            idx_prod = STATUS_PRODUCAO_OPCOES.index(st_prod_atual) if st_prod_atual in STATUS_PRODUCAO_OPCOES else 0
+
+            st_fin_atual = str(reg_enc.get("Status_Pagamento", "A Receber")).strip()
+            op_fin_enc = ["A Receber", "Recebido"]
+            idx_fin = op_fin_enc.index(st_fin_atual) if st_fin_atual in op_fin_enc else 0
+
+            resp_atual = str(reg_enc.get("Responsavel_Producao", "")).strip()
+            idx_resp = nomes_ativos.index(resp_atual) if resp_atual in nomes_ativos else 0
+
+            with st.form("form_atualizar_encomenda"):
+                ce_1, ce_2, ce_3 = st.columns(3)
+                novo_st_prod = ce_1.selectbox("Status da Encomenda", STATUS_PRODUCAO_OPCOES, index=idx_prod)
+                novo_st_fin = ce_2.selectbox("Status Financeiro", op_fin_enc, index=idx_fin)
+                novo_resp = ce_3.selectbox("Responsável", nomes_ativos, index=idx_resp)
+
+                atualizar_dt_caixa = st.checkbox(
+                    "Atualizar data de lançamento/conclusão para hoje (recomendado ao concluir ou receber hoje)",
+                    value=True,
+                )
+                obs_enc = st.text_input("Observação (opcional)", placeholder="Ex: Cliente avisado no WhatsApp...")
+
+                if st.form_submit_button("✅ Salvar Atualização da Encomenda", type="primary", use_container_width=True):
+                    try:
+                        mod_atelie.atualizar_status_atelie(
+                            atl_id=str(reg_enc["ID"]).strip(),
+                            novo_status=novo_st_fin,
+                            data_efetiva=date.today() if atualizar_dt_caixa else None,
+                            observacao_extra=obs_enc,
+                            novo_status_producao=novo_st_prod,
+                            novo_responsavel=novo_resp,
+                        )
+                        st.success(f"Encomenda {reg_enc['ID']} atualizada ({novo_st_prod} | {novo_st_fin})!")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Erro ao atualizar encomenda: {e}")
+
+        if not df_entradas.empty:
+            st.divider()
+            st.subheader("📲 Gerador de Mensagem Pronta (WhatsApp)")
+            tipo_msg = st.radio(
+                "Modelo de Mensagem",
+                ["👤 Aviso / Lembrete para Cliente", "📋 Resumo Diário de Produção (Daynna)"],
+                horizontal=True,
+            )
+
+            if tipo_msg == "👤 Aviso / Lembrete para Cliente":
+                df_msg_pool = df_encomendas_abertas if not df_encomendas_abertas.empty else df_entradas.iloc[::-1]
+                mapa_msg = {
+                    f"{r['ID']} | {r['Contratante_Cliente']} — {r['Categoria_Servico']} (Entrega: {formatar_data_br(r.get('Data_Entrega', ''))})": r
+                    for _, r in df_msg_pool.iterrows()
+                }
+                ped_msg_key = st.selectbox("Escolha o Pedido", list(mapa_msg.keys()), key="sel_msg_cli")
+                r_m = mapa_msg[ped_msg_key]
+
+                cliente_nome = str(r_m.get("Contratante_Cliente", "")).strip()
+                qtd_m = parse_brl_float(r_m.get("Qtd_Pecas", 1))
+                qtd_txt = f"{int(qtd_m)}" if qtd_m.is_integer() else f"{qtd_m:g}"
+                serv_txt = str(r_m.get("Categoria_Servico", "")).strip()
+                obs_txt = str(r_m.get("Observacao", "")).strip()
+                detalhe_serv = f"{qtd_txt}x {serv_txt}" + (f" ({obs_txt})" if obs_txt else "")
+                dt_ent_br = formatar_data_br(r_m.get("Data_Entrega", ""))
+                val_tot_txt = str(r_m.get("Valor_Total", "")).strip()
+                st_prod_m = str(r_m.get("Status_Producao", "")).strip()
+                st_fin_m = str(r_m.get("Status_Pagamento", "")).strip()
+
+                if st_fin_m == "Recebido":
+                    linha_pgto = f"• *Pagamento:* {val_tot_txt} (Já pago ✅)"
+                else:
+                    linha_pgto = f"• *Valor a acertar na retirada:* {val_tot_txt}"
+
+                if st_prod_m == "Pronta (Aguardando Retirada)":
+                    msg_pronta = (
+                        f"Olá, *{cliente_nome}*! Tudo bem? 🧵✨\n\n"
+                        f"Passando para avisar que o seu pedido já está *pronto*!\n"
+                        f"• *Pedido:* {detalhe_serv}\n"
+                        f"• *Data combinada:* {dt_ent_br}\n"
+                        f"{linha_pgto}\n\n"
+                        f"Quando quiser combinar a retirada ou entrega, é só me responder por aqui!"
+                    )
+                else:
+                    msg_pronta = (
+                        f"Olá, *{cliente_nome}*! Tudo bem? 🧵\n\n"
+                        f"Passando para confirmar os detalhes e o prazo do seu pedido no ateliê:\n"
+                        f"• *Pedido:* {detalhe_serv}\n"
+                        f"• *Previsão de entrega:* {dt_ent_br}\n"
+                        f"{linha_pgto}\n\n"
+                        f"Assim que finalizar, te aviso por aqui!"
+                    )
+
+                st.caption("Toque no ícone no canto superior direito da caixa abaixo para copiar:")
+                st.code(msg_pronta, language=None)
+            else:
+                lista_atraso = []
+                lista_hoje = []
+                lista_prox3 = []
+                lista_prontas = []
+                tot_pecas_abertas = 0.0
+
+                for _, r in df_encomendas_abertas.iterrows():
+                    st_p = str(r.get("Status_Producao", "A Fazer")).strip()
+                    dt_ent = parse_data_segura(r.get("Data_Entrega", ""))
+                    qtd_p = parse_brl_float(r.get("Qtd_Pecas", 0))
+                    q_fmt = f"{int(qtd_p)}" if qtd_p.is_integer() else f"{qtd_p:g}"
+                    tot_pecas_abertas += qtd_p
+                    linha_item = f"  - {r.get('Contratante_Cliente', '')}: {q_fmt}x {r.get('Categoria_Servico', '')} ({formatar_data_br(r.get('Data_Entrega', ''))})"
+
+                    if st_p == "Pronta (Aguardando Retirada)":
+                        lista_prontas.append(linha_item)
+                    elif dt_ent is not None and dt_ent < hoje:
+                        lista_atraso.append(linha_item)
+                    elif dt_ent is not None and dt_ent == hoje:
+                        lista_hoje.append(linha_item)
+                    elif dt_ent is not None and (dt_ent - hoje).days <= 3:
+                        lista_prox3.append(linha_item)
+
+                blocos_resumo = [
+                    f"📋 *DEMANDAS DO ATELIÊ — {hoje.strftime('%d/%m/%Y')}*",
+                    f"Total na fila: *{tot_pecas_abertas:g} peça(s)* em *{len(df_encomendas_abertas)} pedido(s)*.",
+                ]
+                if lista_atraso:
+                    blocos_resumo.append("\n🔴 *ATRASADOS:*\n" + "\n".join(lista_atraso))
+                if lista_hoje:
+                    blocos_resumo.append("\n🟠 *ENTREGAS DE HOJE:*\n" + "\n".join(lista_hoje))
+                if lista_prox3:
+                    blocos_resumo.append("\n🟡 *PRÓXIMOS 3 DIAS:*\n" + "\n".join(lista_prox3))
+                if lista_prontas:
+                    blocos_resumo.append("\n✅ *PRONTAS AGUARDANDO CLIENTE:*\n" + "\n".join(lista_prontas))
+                if not (lista_atraso or lista_hoje or lista_prox3 or lista_prontas):
+                    blocos_resumo.append("\n🟢 Nenhuma entrega urgente para os próximos 3 dias.")
+
+                msg_resumo_dia = "\n".join(blocos_resumo)
+                st.caption("Toque no ícone no canto superior direito da caixa abaixo para copiar:")
+                st.code(msg_resumo_dia, language=None)
+
+    # --------------------------------------------------------------------------
+    # SUB-ABA 3: BAIXA FINANCEIRA (A RECEBER / PENDENTE)
+    # --------------------------------------------------------------------------
     with tab_baixa_atl:
-        if df_em_aberto.empty:
+        if df_fin_aberto.empty:
             st.info("Nenhum lançamento 'A Receber' ou 'Pendente' em aberto no momento.")
         else:
             total_a_receber_geral = sum(
                 parse_brl_float(r["Valor_Total"])
-                for _, r in df_em_aberto.iterrows()
+                for _, r in df_fin_aberto.iterrows()
                 if str(r.get("Status_Pagamento", "")).strip() == "A Receber"
             )
             total_pendente_geral = sum(
                 parse_brl_float(r["Valor_Total"])
-                for _, r in df_em_aberto.iterrows()
+                for _, r in df_fin_aberto.iterrows()
                 if str(r.get("Status_Pagamento", "")).strip() == "Pendente"
             )
 
@@ -742,7 +1190,7 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
             b2.metric("Total Saídas Pendentes (Geral)", formatar_brl(total_pendente_geral))
 
             mapa_abertos = {}
-            for _, r in df_em_aberto.iterrows():
+            for _, r in df_fin_aberto.iterrows():
                 rotulo = (
                     f"{r['ID']} | {r['Data']} | {r['Contratante_Cliente']} "
                     f"({r['Categoria_Servico']}) — {r['Valor_Total']} [{r['Status_Pagamento']}]"
@@ -755,9 +1203,9 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
 
             with st.form("form_atualizar_status_atelie"):
                 if mov_reg == "Entrada":
-                    novo_status_sel = st.selectbox("Novo Status", ["Recebido", "A Receber"])
+                    novo_status_sel = st.selectbox("Novo Status Financeiro", ["Recebido", "A Receber"])
                 else:
-                    novo_status_sel = st.selectbox("Novo Status", ["Pago", "Pendente"])
+                    novo_status_sel = st.selectbox("Novo Status Financeiro", ["Pago", "Pendente"])
 
                 atualizar_data = st.checkbox(
                     "Atualizar a data para o dia em que o dinheiro entrou/saiu do caixa (entra no fechamento do mês atual)",
@@ -770,7 +1218,7 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                     placeholder="Ex: Pago via Pix, Recebido na entrega...",
                 )
 
-                if st.form_submit_button("✅ Confirmar Atualização de Status", type="primary", use_container_width=True):
+                if st.form_submit_button("✅ Confirmar Baixa Financeira", type="primary", use_container_width=True):
                     try:
                         mod_atelie.atualizar_status_atelie(
                             atl_id=str(reg_sel["ID"]).strip(),
@@ -778,13 +1226,13 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                             data_efetiva=data_baixa if atualizar_data else None,
                             observacao_extra=obs_baixa,
                         )
-                        st.success(f"Status de {reg_sel['ID']} atualizado para '{novo_status_sel}'!")
+                        st.success(f"Status financeiro de {reg_sel['ID']} atualizado para '{novo_status_sel}'!")
                         st.rerun()
                     except Exception as e:
                         st.error(f"Erro ao atualizar status: {e}")
 
     if not df_atl.empty:
-        st.subheader(f"Movimentações do Ateliê em {mes_atl}")
+        st.subheader(f"Histórico de Movimentações em {mes_atl}")
         df_atl_mes = df_atl[df_atl["Mes_Ref"] == mes_atl]
         if df_atl_mes.empty:
             st.info("Nenhuma movimentação no Ateliê neste mês.")
@@ -793,7 +1241,10 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                 icone = "🟢" if r.get("Movimento") == "Entrada" else "🔴"
                 with st.container(border=True):
                     st.markdown(f"{icone} **{r.get('Contratante_Cliente', '')}** — **{r.get('Valor_Total', '')}** ({r.get('Status_Pagamento', '')})")
-                    st.caption(f"{r.get('Data', '')} • {r.get('Categoria_Servico', '')} • {r.get('Qtd_Pecas', '')} pç × {r.get('Valor_Unitario', '')}")
+                    st.caption(
+                        f"{r.get('Data', '')} • {r.get('Categoria_Servico', '')} • "
+                        f"Encomenda: {r.get('Status_Producao', '-')} • Entrega: {formatar_data_br(r.get('Data_Entrega', '-'))}"
+                    )
         else:
             st.dataframe(df_atl_mes, use_container_width=True, hide_index=True)
 
@@ -806,7 +1257,7 @@ elif pagina_selecionada == "🔐 Admin: Ponto & Fechamento":
 
     df_equipe = repo.ler_aba_df("Admin_Equipe")
     df_ponto = repo.ler_aba_df("Admin_Ponto_Diario")
-    nomes_colab = df_equipe["Nome"].tolist() if not df_equipe.empty else ["Daynna"]
+    nomes_colab = listar_colaboradores_ativos(df_equipe)
 
     with st.container(border=True):
         st.subheader("⏱️ Lançar Ponto Diário (Cálculo Automático)")
@@ -956,7 +1407,7 @@ elif pagina_selecionada == "⚙️ Admin: Regras, Equipe & Meses":
         st.dataframe(df_eq, use_container_width=True, hide_index=True)
 
         with st.form("form_novo_colab", clear_on_submit=True):
-            st.subheader("Cadastrar Novo Colaborador")
+            st.subheader("➕ Cadastrar Nova Funcionária")
             c1, c2, c3 = st.columns(3)
             nome_c = c1.text_input("Nome")
             cargo_c = c2.text_input("Cargo / Função")
@@ -966,7 +1417,7 @@ elif pagina_selecionada == "⚙️ Admin: Regras, Equipe & Meses":
             meta_h_c = c4.number_input("Meta de Horas/Mês", min_value=1.0, value=176.0, step=4.0)
             base_m_c = c5.number_input("Valor Base Mensal (R$)", min_value=1.0, value=1621.0, step=50.0)
 
-            if st.form_submit_button("➕ Adicionar Colaborador", type="primary", use_container_width=True):
+            if st.form_submit_button("➕ Adicionar Funcionária", type="primary", use_container_width=True):
                 if nome_c.strip() and cargo_c.strip():
                     try:
                         col_id = mod_atelie.cadastrar_colaborador_admin(
@@ -976,10 +1427,60 @@ elif pagina_selecionada == "⚙️ Admin: Regras, Equipe & Meses":
                             meta_horas_mes=meta_h_c,
                             valor_base_mes=base_m_c,
                         )
-                        st.success(f"Colaborador {col_id} cadastrado!")
+                        st.success(f"Funcionária {col_id} cadastrada!")
                         st.rerun()
                     except Exception as e:
                         st.error(f"Erro: {e}")
+
+        if not df_eq.empty:
+            st.divider()
+            st.subheader("🔧 Gerenciar ou Retirar Funcionária")
+            st.caption(
+                "Para desligamentos, recomendamos mudar o status para **Inativo** (retira das listas ativas e preserva o histórico de horas e peças). "
+                "A exclusão definitiva é indicada apenas para cadastros de teste sem lançamentos."
+            )
+
+            mapa_eq = {
+                f"{r['ID_Colab']} | {r['Nome']} — {r['Cargo_Funcao']} [{r.get('Status', 'Ativo')}]": r
+                for _, r in df_eq.iterrows()
+            }
+            colab_ger_key = st.selectbox("Selecione a Funcionária", list(mapa_eq.keys()), key="sel_ger_colab")
+            reg_colab = mapa_eq[colab_ger_key]
+            id_colab_sel = str(reg_colab["ID_Colab"]).strip()
+            st_colab_atual = str(reg_colab.get("Status", "Ativo")).strip()
+
+            col_g1, col_g2 = st.columns(2)
+            with col_g1:
+                with st.container(border=True):
+                    st.markdown("**1. Ativar ou Inativar (Desligamento)**")
+                    novo_st_colab = st.selectbox(
+                        "Novo Status",
+                        ["Ativo", "Inativo"],
+                        index=0 if st_colab_atual == "Ativo" else 1,
+                        key="sel_st_colab",
+                    )
+                    if st.button("🔄 Salvar Status da Funcionária", use_container_width=True):
+                        try:
+                            mod_atelie.alterar_status_colaborador_admin(id_colab_sel, novo_st_colab)
+                            st.success(f"Status de {reg_colab['Nome']} atualizado para '{novo_st_colab}'!")
+                            st.rerun()
+                        except Exception as e:
+                            st.error(f"Erro ao alterar status: {e}")
+
+            with col_g2:
+                with st.container(border=True):
+                    st.markdown("**2. Excluir Cadastro Definitivamente**")
+                    confirma_exc = st.checkbox(
+                        f"Confirmo a exclusão permanente de {reg_colab['Nome']}",
+                        key="chk_exc_colab",
+                    )
+                    if st.button("🗑️ Excluir Funcionária", use_container_width=True, disabled=not confirma_exc):
+                        try:
+                            nome_rem = mod_atelie.excluir_colaborador_admin(id_colab_sel)
+                            st.success(f"Cadastro de '{nome_rem}' removido da equipe!")
+                            st.rerun()
+                        except Exception as e:
+                            st.error(str(e))
 
     with tab_mes:
         df_meses = repo.ler_aba_df("Admin_Controle_Meses")

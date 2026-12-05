@@ -8,6 +8,18 @@ from conexao_sheets import (
     parse_brl_float,
 )
 
+STATUS_PRODUCAO_OPCOES = [
+    "A Fazer",
+    "Em Produção",
+    "Pronta (Aguardando Retirada)",
+    "Entregue",
+]
+
+STATUS_CONCLUIDOS = (
+    "Pronta (Aguardando Retirada)",
+    "Entregue",
+)
+
 
 def calcular_jornada_diaria(
     entrada: time,
@@ -69,7 +81,7 @@ class ModuloAtelieAdmin:
         self.repo = repo
 
     # --------------------------------------------------------------------------
-    # 1. PRODUÇÃO E CAIXA DO ATELIÊ (OPERAÇÃO E BAIXA DE STATUS)
+    # 1. PRODUÇÃO, ENCOMENDAS E CAIXA DO ATELIÊ
     # --------------------------------------------------------------------------
     def lancar_atelie(
         self,
@@ -81,23 +93,49 @@ class ModuloAtelieAdmin:
         valor_unitario: float,
         status_pagamento: str,
         observacao: str = "",
+        data_entrega: Optional[date] = None,
+        status_producao: str = "-",
+        responsavel_producao: str = "-",
+        data_conclusao: Optional[date] = None,
     ) -> str:
-        """Regista uma entrada de produção ou saída operacional na aba Atelie_Producao_Caixa."""
+        """Registra uma entrada de produção/encomenda ou saída operacional na aba Atelie_Producao_Caixa."""
         data_iso = formatar_data_iso(data_mov)
         mes_ref = extrair_mes_ref(data_iso)
         self.repo.verificar_mes_aberto(mes_ref)
+
+        if movimento == "Entrada":
+            entrega_str = formatar_data_iso(data_entrega) if data_entrega else data_iso
+            prod_str = status_producao if status_producao in STATUS_PRODUCAO_OPCOES else "A Fazer"
+            resp_str = responsavel_producao.strip() if responsavel_producao.strip() else "Daynna"
+            if data_conclusao is not None:
+                conclusao_str = formatar_data_iso(data_conclusao)
+            elif prod_str in STATUS_CONCLUIDOS:
+                conclusao_str = data_iso
+            else:
+                conclusao_str = ""
+        else:
+            entrega_str = "-"
+            prod_str = "-"
+            resp_str = "-"
+            conclusao_str = ""
 
         novo_id, linha = self.repo.gerar_proximo_id("Atelie_Producao_Caixa", "ATL")
         mapa = {
             "A": novo_id,
             "B": data_iso,
+            "C": f'=IF(B{linha}="","",TEXT(B{linha},"yyyy-mm"))',
             "D": movimento,
             "E": categoria_servico,
             "F": contratante,
             "G": float(qtd_pecas),
             "H": round(float(valor_unitario), 2),
+            "I": f'=IF(A{linha}="","",G{linha}*H{linha})',
             "J": status_pagamento,
             "K": observacao,
+            "L": entrega_str,
+            "M": prod_str,
+            "N": resp_str,
+            "O": conclusao_str,
         }
         self.repo.atualizar_celulas_linha("Atelie_Producao_Caixa", linha, mapa)
         return novo_id
@@ -105,11 +143,14 @@ class ModuloAtelieAdmin:
     def atualizar_status_atelie(
         self,
         atl_id: str,
-        novo_status: str,
+        novo_status: Optional[str] = None,
         data_efetiva: Optional[date] = None,
         observacao_extra: str = "",
+        novo_status_producao: Optional[str] = None,
+        novo_responsavel: Optional[str] = None,
+        nova_data_entrega: Optional[date] = None,
     ) -> str:
-        """Atualiza o Status_Pagamento (ex: 'A Receber' -> 'Recebido' ou 'Pendente' -> 'Pago')."""
+        """Atualiza status financeiro e/ou status de produção na aba Atelie_Producao_Caixa."""
         ws = self.repo.sheet.worksheet("Atelie_Producao_Caixa")
         valores = ws.get_all_values()
 
@@ -121,7 +162,10 @@ class ModuloAtelieAdmin:
                 if mes_original:
                     self.repo.verificar_mes_aberto(mes_original)
 
-                mapa: Dict[str, Any] = {"J": novo_status}
+                mapa: Dict[str, Any] = {}
+
+                if novo_status is not None and novo_status.strip():
+                    mapa["J"] = novo_status.strip()
 
                 if data_efetiva is not None:
                     nova_data_iso = formatar_data_iso(data_efetiva)
@@ -129,18 +173,37 @@ class ModuloAtelieAdmin:
                     self.repo.verificar_mes_aberto(novo_mes_ref)
                     mapa["B"] = nova_data_iso
 
+                if nova_data_entrega is not None:
+                    mapa["L"] = formatar_data_iso(nova_data_entrega)
+
+                if novo_status_producao is not None and novo_status_producao.strip():
+                    st_prod = novo_status_producao.strip()
+                    mapa["M"] = st_prod
+                    conclusao_atual = str(row[14]).strip() if len(row) > 14 else ""
+                    if st_prod in STATUS_CONCLUIDOS:
+                        if data_efetiva is not None:
+                            mapa["O"] = formatar_data_iso(data_efetiva)
+                        elif not conclusao_atual:
+                            mapa["O"] = formatar_data_iso(date.today())
+                    elif st_prod in ("A Fazer", "Em Produção"):
+                        mapa["O"] = ""
+
+                if novo_responsavel is not None and novo_responsavel.strip():
+                    mapa["N"] = novo_responsavel.strip()
+
                 obs_atual = str(row[10]).strip() if len(row) > 10 else ""
                 if observacao_extra.strip():
                     nova_obs = f"{obs_atual} | {observacao_extra.strip()}" if obs_atual else observacao_extra.strip()
                     mapa["K"] = nova_obs
 
-                self.repo.atualizar_celulas_linha("Atelie_Producao_Caixa", linha_idx, mapa)
+                if mapa:
+                    self.repo.atualizar_celulas_linha("Atelie_Producao_Caixa", linha_idx, mapa)
                 return atl_id
 
         raise ValueError(f"Lançamento '{atl_id}' não encontrado na aba Atelie_Producao_Caixa.")
 
     # --------------------------------------------------------------------------
-    # 2. REGISTO DIÁRIO DE PONTO COM HORÁRIOS (EXCLUSIVO ADMINISTRADOR)
+    # 2. REGISTRO DIÁRIO DE PONTO COM HORÁRIOS (EXCLUSIVO ADMINISTRADOR)
     # --------------------------------------------------------------------------
     def registrar_ponto_admin(
         self,
@@ -193,7 +256,7 @@ class ModuloAtelieAdmin:
         return linha_vazia, resumo
 
     # --------------------------------------------------------------------------
-    # 3. GESTÃO DE EQUIPA, CONFIGURAÇÕES E BLOQUEIO DE MESES
+    # 3. GESTÃO DE EQUIPE (INCLUI INATIVAR/REATIVAR E EXCLUIR), REGRAS E MESES
     # --------------------------------------------------------------------------
     def cadastrar_colaborador_admin(
         self,
@@ -219,6 +282,57 @@ class ModuloAtelieAdmin:
         }
         self.repo.atualizar_celulas_linha("Admin_Equipe", linha, mapa)
         return novo_id
+
+    def alterar_status_colaborador_admin(self, id_colab: str, novo_status: str) -> None:
+        """Ativa ou inativa um colaborador na aba Admin_Equipe preservando o histórico."""
+        if novo_status not in ("Ativo", "Inativo"):
+            raise ValueError("O status do colaborador deve ser 'Ativo' ou 'Inativo'.")
+
+        ws = self.repo.sheet.worksheet("Admin_Equipe")
+        valores = ws.get_all_values()
+        for idx in range(1, len(valores)):
+            row = valores[idx]
+            if row and str(row[0]).strip() == id_colab:
+                linha_idx = idx + 1
+                self.repo.atualizar_celulas_linha("Admin_Equipe", linha_idx, {"H": novo_status})
+                return
+        raise ValueError(f"Colaborador '{id_colab}' não encontrado na aba Admin_Equipe.")
+
+    def excluir_colaborador_admin(self, id_colab: str) -> str:
+        """Exclui definitivamente um colaborador caso não possua histórico vinculado."""
+        ws = self.repo.sheet.worksheet("Admin_Equipe")
+        valores = ws.get_all_values()
+
+        linha_alvo = None
+        nome_colab = ""
+        for idx in range(1, len(valores)):
+            row = valores[idx]
+            if row and str(row[0]).strip() == id_colab:
+                linha_alvo = idx + 1
+                nome_colab = str(row[1]).strip() if len(row) > 1 else ""
+                break
+
+        if linha_alvo is None:
+            raise ValueError(f"Colaborador '{id_colab}' não encontrado na aba Admin_Equipe.")
+
+        df_ponto = self.repo.ler_aba_df("Admin_Ponto_Diario")
+        if not df_ponto.empty and "Colaborador" in df_ponto.columns:
+            if (df_ponto["Colaborador"].astype(str).str.strip() == nome_colab).any():
+                raise ValueError(
+                    f"Não é possível excluir '{nome_colab}' porque existem registros de ponto vinculados. "
+                    "Altere o status para 'Inativo' para preservá-los no histórico."
+                )
+
+        df_atl = self.repo.ler_aba_df("Atelie_Producao_Caixa")
+        if not df_atl.empty and "Responsavel_Producao" in df_atl.columns:
+            if (df_atl["Responsavel_Producao"].astype(str).str.strip() == nome_colab).any():
+                raise ValueError(
+                    f"Não é possível excluir '{nome_colab}' porque existem encomendas vinculadas. "
+                    "Altere o status para 'Inativo' para preservá-las no histórico."
+                )
+
+        ws.delete_rows(linha_alvo)
+        return nome_colab
 
     def alterar_status_mes_admin(
         self,
@@ -255,15 +369,108 @@ class ModuloAtelieAdmin:
         raise ValueError(f"Parâmetro '{chave_sistema}' não encontrado na Admin_Config.")
 
     # --------------------------------------------------------------------------
-    # 4. APURAÇÃO MENSAL E TRAVAS DE PAGAMENTO DO ATELIÊ
+    # 4. APURAÇÃO MENSAL, PRODUTIVIDADE DIÁRIA E TRAVAS DO ATELIÊ
     # --------------------------------------------------------------------------
+    def calcular_produtividade_equipe(
+        self,
+        mes_ref: str,
+        colaborador: str = "Daynna",
+    ) -> Dict[str, Any]:
+        """Calcula a média de produção diária (peças/dia e R$/dia) e ritmo por hora da funcionária."""
+        config = self.repo.carregar_config()
+        df_atl = self.repo.ler_aba_df("Atelie_Producao_Caixa")
+        df_ponto = self.repo.ler_aba_df("Admin_Ponto_Diario")
+
+        pecas_concluidas = 0.0
+        valor_produzido = 0.0
+        pecas_fila = 0.0
+        pedidos_fila = 0
+        datas_conclusao = set()
+
+        if not df_atl.empty:
+            for _, r in df_atl.iterrows():
+                if str(r.get("Movimento", "")).strip() != "Entrada":
+                    continue
+
+                resp = str(r.get("Responsavel_Producao", "")).strip()
+                if not resp:
+                    resp = "Daynna"
+                if resp != colaborador:
+                    continue
+
+                st_prod = str(r.get("Status_Producao", "")).strip()
+                qtd = parse_brl_float(r.get("Qtd_Pecas", 0))
+                val_tot = parse_brl_float(r.get("Valor_Total", 0))
+
+                if st_prod in ("A Fazer", "Em Produção"):
+                    pecas_fila += qtd
+                    pedidos_fila += 1
+                elif st_prod in STATUS_CONCLUIDOS:
+                    dt_conc = str(r.get("Data_Conclusao", "")).strip()
+                    mes_conc = extrair_mes_ref(dt_conc) if len(dt_conc) >= 7 else str(r.get("Mes_Ref", "")).strip()
+                    if mes_conc == mes_ref:
+                        pecas_concluidas += qtd
+                        valor_produzido += val_tot
+                        data_ref_dia = dt_conc[:10] if len(dt_conc) >= 10 else str(r.get("Data", "")).strip()[:10]
+                        if data_ref_dia:
+                            datas_conclusao.add(data_ref_dia)
+
+        dias_ponto = 0
+        horas_trabalhadas = 0.0
+        if not df_ponto.empty:
+            df_p_mes = df_ponto[
+                (df_ponto["Mes_Ref"] == mes_ref)
+                & (df_ponto["Colaborador"] == colaborador)
+            ]
+            if not df_p_mes.empty:
+                datas_ponto = {
+                    str(d).strip()[:10]
+                    for d in df_p_mes["Data"].dropna().tolist()
+                    if str(d).strip()
+                }
+                dias_ponto = len(datas_ponto)
+                h_norm = sum(parse_brl_float(x) for x in df_p_mes["Horas_Normais"])
+                h_ext = sum(parse_brl_float(x) for x in df_p_mes["Horas_Extras"])
+                horas_trabalhadas = round(h_norm + h_ext, 2)
+
+        if dias_ponto > 0:
+            dias_base = dias_ponto
+            origem_dias = "Ponto Diário"
+        else:
+            dias_base = len(datas_conclusao)
+            origem_dias = "Dias com Entrega"
+
+        media_pecas_dia = round(pecas_concluidas / dias_base, 2) if dias_base > 0 else 0.0
+        media_valor_dia = round(valor_produzido / dias_base, 2) if dias_base > 0 else 0.0
+        pecas_por_hora = round(pecas_concluidas / horas_trabalhadas, 2) if horas_trabalhadas > 0 else 0.0
+
+        meta_diaria = config.get("meta_diaria_atelie", 109.59)
+        pct_meta_diaria = round((media_valor_dia / meta_diaria) * 100, 1) if meta_diaria > 0 else 0.0
+
+        return {
+            "mes_ref": mes_ref,
+            "colaborador": colaborador,
+            "pecas_concluidas": round(pecas_concluidas, 1),
+            "valor_produzido": round(valor_produzido, 2),
+            "dias_trabalhados": dias_base,
+            "origem_dias": origem_dias,
+            "horas_trabalhadas": horas_trabalhadas,
+            "media_pecas_dia": media_pecas_dia,
+            "media_valor_dia": media_valor_dia,
+            "pecas_por_hora": pecas_por_hora,
+            "meta_diaria_ref": round(meta_diaria, 2),
+            "pct_meta_diaria": pct_meta_diaria,
+            "pecas_fila": round(pecas_fila, 1),
+            "pedidos_fila": pedidos_fila,
+        }
+
     def calcular_fechamento_atelie(
         self,
         mes_ref: str,
         colaborador: str = "Daynna",
         reserva_acumulada_anterior: float = 0.0,
     ) -> Dict[str, Any]:
-        """Calcula o pró-labore libertado e valida o gatilho de reserva (3 a 6 meses) para horas extras."""
+        """Calcula o pró-labore liberado e valida o gatilho de reserva (3 a 6 meses) para horas extras."""
         config = self.repo.carregar_config()
         df_atl = self.repo.ler_aba_df("Atelie_Producao_Caixa")
         df_ponto = self.repo.ler_aba_df("Admin_Ponto_Diario")
