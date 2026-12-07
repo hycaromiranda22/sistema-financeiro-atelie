@@ -1,6 +1,8 @@
 from datetime import date, datetime, time
+import time as time_mod
 import streamlit as st
 import pandas as pd
+from gspread.exceptions import APIError
 
 from conexao_sheets import PlanilhaFinanceiraRepo, parse_brl_float
 from modulo_casa_dividas import ModuloCasaDividas
@@ -43,6 +45,31 @@ def conectar_sistema():
         repo = PlanilhaFinanceiraRepo(sheet_id, credentials_dict=dict(creds_dict))
     else:
         repo = PlanilhaFinanceiraRepo(sheet_id, credentials_path="credentials.json")
+
+    orig_ler_aba_df = repo.ler_aba_df
+    orig_atualizar_celulas = repo.atualizar_celulas_linha
+
+    @st.cache_data(ttl=60, show_spinner=False)
+    def ler_aba_df_cache(nome_aba: str) -> pd.DataFrame:
+        for tentativa in range(3):
+            try:
+                return orig_ler_aba_df(nome_aba)
+            except APIError as erro_api:
+                if "429" in str(erro_api) and tentativa < 2:
+                    time_mod.sleep(2.5 * (tentativa + 1))
+                    continue
+                raise
+
+    def ler_aba_df_seguro(nome_aba: str) -> pd.DataFrame:
+        return ler_aba_df_cache(nome_aba).copy()
+
+    def atualizar_celulas_com_invalidation(*args, **kwargs):
+        res = orig_atualizar_celulas(*args, **kwargs)
+        ler_aba_df_cache.clear()
+        return res
+
+    repo.ler_aba_df = ler_aba_df_seguro
+    repo.atualizar_celulas_linha = atualizar_celulas_com_invalidation
 
     return (
         repo,
@@ -146,6 +173,7 @@ pagina_selecionada = st.sidebar.radio("Navegação", opcoes_menu)
 
 st.sidebar.divider()
 if st.sidebar.button("🔄 Atualizar Dados da Planilha", use_container_width=True):
+    st.cache_data.clear()
     st.rerun()
 
 st.sidebar.divider()
@@ -1477,6 +1505,7 @@ elif pagina_selecionada == "⚙️ Admin: Regras, Equipe & Meses":
                     if st.button("🗑️ Excluir Funcionária", use_container_width=True, disabled=not confirma_exc):
                         try:
                             nome_rem = mod_atelie.excluir_colaborador_admin(id_colab_sel)
+                            st.cache_data.clear()
                             st.success(f"Cadastro de '{nome_rem}' removido da equipe!")
                             st.rerun()
                         except Exception as e:
