@@ -1,4 +1,35 @@
 import re
+
+
+def normalizar_formula_ptbr(valor):
+    """Converte fórmulas em inglês com vírgula para português com ponto e vírgula."""
+    if not isinstance(valor, str) or not valor.startswith("="):
+        return valor
+
+    mapa_funcoes = {
+        "IFERROR": "SEERRO",
+        "SUMIFS": "SOMASES",
+        "SUMIF": "SOMASE",
+        "ROUNDUP": "ARREDONDAR.PARA.CIMA",
+        "ROUNDDOWN": "ARREDONDAR.PARA.BAIXO",
+        "ROUND": "ARRED",
+        "TEXT": "TEXTO",
+        "SUM": "SOMA",
+        "MAX": "MÁXIMO",
+        "MIN": "MÍNIMO",
+        "AND": "E",
+        "OR": "OU",
+        "IF": "SE",
+    }
+
+    partes = re.split(r'("[^"]*")', valor)
+    for i in range(0, len(partes), 2):
+        trecho = partes[i].replace(",", ";")
+        for eng, pt in mapa_funcoes.items():
+            trecho = re.sub(rf"\b{eng}\s*\(", f"{pt}(", trecho, flags=re.IGNORECASE)
+        partes[i] = trecho
+
+    return "".join(partes)
 from datetime import date, datetime
 from typing import Any, Dict, Optional, Tuple
 
@@ -140,5 +171,6 @@ class PlanilhaFinanceiraRepo:
     def atualizar_celulas_linha(self, nome_aba: str, linha_idx: int, mapa_colunas: Dict[str, Any]) -> None:
         """Atualiza apenas as colunas especificadas, preservando todas as fórmulas da linha."""
         ws = self.sheet.worksheet(nome_aba)
-        batch = [{"range": f"{col}{linha_idx}", "values": [[val]]} for col, val in mapa_colunas.items()]
+        batch = [{"range": f"{col}{linha_idx}", "values": [[normalizar_formula_ptbr(val)]]} for col, val in mapa_colunas.items()]
         ws.batch_update(batch, value_input_option="USER_ENTERED")
+        
