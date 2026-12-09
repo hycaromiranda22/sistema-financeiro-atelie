@@ -119,7 +119,7 @@ class ModuloAtelieAdmin:
             resp_str = "-"
             conclusao_str = ""
 
-        novo_id, linha = self.repo.gerar_proximo_id("Atelie_Producao_Caixa", "ATL")
+            novo_id, linha = self.repo.gerar_proximo_id("Atelie_Producao_Caixa", "ATL")
         mapa = {
             "A": novo_id,
             "B": data_iso,
