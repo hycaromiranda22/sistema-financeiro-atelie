@@ -119,17 +119,17 @@ class ModuloAtelieAdmin:
             resp_str = "-"
             conclusao_str = ""
 
-            novo_id, linha = self.repo.gerar_proximo_id("Atelie_Producao_Caixa", "ATL")
+        novo_id, linha = self.repo.gerar_proximo_id("Atelie_Producao_Caixa", "ATL")
         mapa = {
             "A": novo_id,
             "B": data_iso,
-            "C": f'=IF(B{linha}="","",TEXT(B{linha},"yyyy-mm"))',
+            "C": mes_ref,
             "D": movimento,
             "E": categoria_servico,
             "F": contratante,
             "G": float(qtd_pecas),
             "H": round(float(valor_unitario), 2),
-            "I": f'=IF(A{linha}="","",G{linha}*H{linha})',
+            "I": f'=SE(A{linha}="";"";G{linha}*H{linha})',
             "J": status_pagamento,
             "K": observacao,
             "L": entrega_str,
@@ -172,6 +172,7 @@ class ModuloAtelieAdmin:
                     novo_mes_ref = extrair_mes_ref(nova_data_iso)
                     self.repo.verificar_mes_aberto(novo_mes_ref)
                     mapa["B"] = nova_data_iso
+                    mapa["C"] = novo_mes_ref
 
                 if nova_data_entrega is not None:
                     mapa["L"] = formatar_data_iso(nova_data_entrega)
