@@ -139,25 +139,6 @@ class ModuloAtelieAdmin:
         }
         self.repo.atualizar_celulas_linha("Atelie_Producao_Caixa", linha, mapa)
         return novo_id
-        mapa = {
-            "A": novo_id,
-            "B": data_iso,
-            "C": f'=IF(B{linha}="","",TEXT(B{linha},"yyyy-mm"))',
-            "D": movimento,
-            "E": categoria_servico,
-            "F": contratante,
-            "G": float(qtd_pecas),
-            "H": round(float(valor_unitario), 2),
-            "I": f'=IF(A{linha}="","",G{linha}*H{linha})',
-            "J": status_pagamento,
-            "K": observacao,
-            "L": entrega_str,
-            "M": prod_str,
-            "N": resp_str,
-            "O": conclusao_str,
-        }
-        self.repo.atualizar_celulas_linha("Atelie_Producao_Caixa", linha, mapa)
-        return novo_id
 
     def atualizar_status_atelie(
         self,
@@ -191,6 +172,7 @@ class ModuloAtelieAdmin:
                     novo_mes_ref = extrair_mes_ref(nova_data_iso)
                     self.repo.verificar_mes_aberto(novo_mes_ref)
                     mapa["B"] = nova_data_iso
+                    mapa["C"] = novo_mes_ref
 
                 if nova_data_entrega is not None:
                     mapa["L"] = formatar_data_iso(nova_data_entrega)
