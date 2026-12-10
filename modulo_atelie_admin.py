@@ -119,7 +119,26 @@ class ModuloAtelieAdmin:
             resp_str = "-"
             conclusao_str = ""
 
-            novo_id, linha = self.repo.gerar_proximo_id("Atelie_Producao_Caixa", "ATL")
+        novo_id, linha = self.repo.gerar_proximo_id("Atelie_Producao_Caixa", "ATL")
+        mapa = {
+            "A": novo_id,
+            "B": data_iso,
+            "C": mes_ref,
+            "D": movimento,
+            "E": categoria_servico,
+            "F": contratante,
+            "G": float(qtd_pecas),
+            "H": round(float(valor_unitario), 2),
+            "I": f'=SE(A{linha}="";"";G{linha}*H{linha})',
+            "J": status_pagamento,
+            "K": observacao,
+            "L": entrega_str,
+            "M": prod_str,
+            "N": resp_str,
+            "O": conclusao_str,
+        }
+        self.repo.atualizar_celulas_linha("Atelie_Producao_Caixa", linha, mapa)
+        return novo_id
         mapa = {
             "A": novo_id,
             "B": data_iso,
