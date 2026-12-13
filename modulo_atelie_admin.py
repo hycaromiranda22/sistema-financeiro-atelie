@@ -1,4 +1,5 @@
-from datetime import date, datetime, time
+import calendar
+from datetime import date, datetime, time, timedelta
 from typing import Any, Dict, Optional, Tuple
 
 from conexao_sheets import (
@@ -19,6 +20,25 @@ STATUS_CONCLUIDOS = (
     "Pronta (Aguardando Retirada)",
     "Entregue",
 )
+
+
+def parse_data_planilha(valor: Any) -> Optional[date]:
+    """Converte datas vindas do Google Sheets (YYYY-MM-DD ou DD/MM/YYYY) em date."""
+    if valor is None:
+        return None
+    if isinstance(valor, datetime):
+        return valor.date()
+    if isinstance(valor, date):
+        return valor
+    s = str(valor).strip()[:10]
+    if not s or s == "-":
+        return None
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y"):
+        try:
+            return datetime.strptime(s, fmt).date()
+        except ValueError:
+            continue
+    return None
 
 
 def calcular_jornada_diaria(
@@ -370,7 +390,113 @@ class ModuloAtelieAdmin:
         raise ValueError(f"Parâmetro '{chave_sistema}' não encontrado na Admin_Config.")
 
     # --------------------------------------------------------------------------
-    # 4. APURAÇÃO MENSAL, PRODUTIVIDADE DIÁRIA E TRAVAS DO ATELIÊ
+    # 4. RELATÓRIO SEMANAL POR FUNCIONÁRIA (VALOR DISPONÍVEL NA SEMANA)
+    # --------------------------------------------------------------------------
+    def calcular_relatorio_semanal_funcionario(
+        self,
+        data_inicio: date,
+        data_fim: date,
+        colaborador: str = "Daynna",
+    ) -> Dict[str, Any]:
+        """
+        Calcula o saldo semanal da funcionária descontando o gasto mensal fixo
+        proporcional: (Gasto_Fixo_Mensal / Dias_do_Mes) * Dias_do_Periodo_Referencia.
+        """
+        if data_fim < data_inicio:
+            raise ValueError("A data final deve ser igual ou posterior à data inicial.")
+
+        config = self.repo.carregar_config()
+        custo_fixo_mensal = float(config.get("custo_fixo_atelie", 790.0))
+
+        df_equipe = self.repo.ler_aba_df("Admin_Equipe")
+        qtd_ativos = 1
+        if not df_equipe.empty and "Status" in df_equipe.columns:
+            ativos = df_equipe[df_equipe["Status"].astype(str).str.strip() == "Ativo"]
+            if len(ativos) > 0:
+                qtd_ativos = len(ativos)
+
+        dias_periodo = (data_fim - data_inicio).days + 1
+        dias_mes_ref = calendar.monthrange(data_inicio.year, data_inicio.month)[1]
+
+        custo_fixo_periodo_bruto = 0.0
+        dia_cursor = data_inicio
+        while dia_cursor <= data_fim:
+            dias_no_mes_cursor = calendar.monthrange(dia_cursor.year, dia_cursor.month)[1]
+            custo_fixo_periodo_bruto += custo_fixo_mensal / dias_no_mes_cursor
+            dia_cursor += timedelta(days=1)
+
+        fator_rateio = 1.0 / max(1, qtd_ativos)
+        custo_fixo_funcionario = round(custo_fixo_periodo_bruto * fator_rateio, 2)
+        custo_fixo_diario = round((custo_fixo_mensal / dias_mes_ref) * fator_rateio, 2)
+
+        df_atl = self.repo.ler_aba_df("Atelie_Producao_Caixa")
+        recebido_semana = 0.0
+        a_receber_semana = 0.0
+        pecas_concluidas = 0.0
+
+        if not df_atl.empty:
+            for _, r in df_atl.iterrows():
+                if str(r.get("Movimento", "")).strip() != "Entrada":
+                    continue
+
+                resp = str(r.get("Responsavel_Producao", "")).strip() or "Daynna"
+                if qtd_ativos > 1 and resp != colaborador:
+                    continue
+
+                dt_reg = parse_data_planilha(r.get("Data", ""))
+                tot = parse_brl_float(r.get("Valor_Total", 0))
+                st_fin = str(r.get("Status_Pagamento", "")).strip()
+
+                if dt_reg is not None and data_inicio <= dt_reg <= data_fim:
+                    if st_fin == "Recebido":
+                        recebido_semana += tot
+                    elif st_fin == "A Receber":
+                        a_receber_semana += tot
+
+                st_prod = str(r.get("Status_Producao", "")).strip()
+                if st_prod in STATUS_CONCLUIDOS:
+                    dt_conc = parse_data_planilha(r.get("Data_Conclusao", "")) or dt_reg
+                    if dt_conc is not None and data_inicio <= dt_conc <= data_fim:
+                        if qtd_ativos == 1 or resp == colaborador:
+                            pecas_concluidas += parse_brl_float(r.get("Qtd_Pecas", 0))
+
+        df_ponto = self.repo.ler_aba_df("Admin_Ponto_Diario")
+        horas_normais = 0.0
+        horas_extras = 0.0
+        if not df_ponto.empty:
+            for _, p in df_ponto.iterrows():
+                if str(p.get("Colaborador", "")).strip() != colaborador:
+                    continue
+                dt_p = parse_data_planilha(p.get("Data", ""))
+                if dt_p is not None and data_inicio <= dt_p <= data_fim:
+                    horas_normais += parse_brl_float(p.get("Horas_Normais", 0))
+                    horas_extras += parse_brl_float(p.get("Horas_Extras", 0))
+
+        saldo_liquido = round(recebido_semana - custo_fixo_funcionario, 2)
+        disponivel_saque = round(max(0.0, saldo_liquido), 2)
+        falta_cobrir = round(max(0.0, -saldo_liquido), 2)
+
+        return {
+            "data_inicio": data_inicio,
+            "data_fim": data_fim,
+            "colaborador": colaborador,
+            "qtd_ativos": qtd_ativos,
+            "dias_periodo": dias_periodo,
+            "dias_mes_ref": dias_mes_ref,
+            "custo_fixo_mensal": round(custo_fixo_mensal, 2),
+            "custo_fixo_diario": custo_fixo_diario,
+            "custo_fixo_semana": custo_fixo_funcionario,
+            "recebido_semana": round(recebido_semana, 2),
+            "a_receber_semana": round(a_receber_semana, 2),
+            "disponivel_saque": disponivel_saque,
+            "falta_cobrir": falta_cobrir,
+            "pecas_concluidas": round(pecas_concluidas, 1),
+            "horas_normais": round(horas_normais, 2),
+            "horas_extras": round(horas_extras, 2),
+        }
+
+    # --------------------------------------------------------------------------
+    # 5. APURAÇÃO MENSAL, PRODUTIVIDADE DIÁRIA E TRAVAS DO ATELIÊ
     # --------------------------------------------------------------------------
     def calcular_produtividade_equipe(
         self,

@@ -1,4 +1,4 @@
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 import time as time_mod
 import streamlit as st
 import pandas as pd
@@ -100,10 +100,12 @@ def formatar_data_br(data_str: str) -> str:
 
 def parse_data_segura(data_str: str):
     s = str(data_str).strip()[:10]
-    try:
-        return datetime.strptime(s, "%Y-%m-%d").date()
-    except Exception:
-        return None
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y"):
+        try:
+            return datetime.strptime(s, fmt).date()
+        except Exception:
+            continue
+    return None
 
 
 def listar_meses_disponiveis(*dfs) -> list:
@@ -802,8 +804,8 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
         else "💰 Baixa Financeira (A Receber / Pendente)"
     )
 
-    tab_novo_atl, tab_enc_atl, tab_baixa_atl = st.tabs(
-        ["➕ Novo Lançamento", titulo_tab_enc, titulo_tab_fin]
+    tab_novo_atl, tab_enc_atl, tab_baixa_atl, tab_sem_atl = st.tabs(
+        ["➕ Novo Lançamento", titulo_tab_enc, titulo_tab_fin, "📅 Relatório Semanal (WhatsApp)"]
     )
 
     if "atl_form_seq" not in st.session_state:
@@ -1258,6 +1260,100 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                         st.rerun()
                     except Exception as e:
                         st.error(f"Erro ao atualizar status: {e}")
+
+    # --------------------------------------------------------------------------
+    # SUB-ABA 4: RELATÓRIO SEMANAL POR FUNCIONÁRIA (WHATSAPP)
+    # --------------------------------------------------------------------------
+    with tab_sem_atl:
+        st.subheader("📅 Fechamento Semanal por Funcionária")
+        st.caption(
+            "Desconta do valor recebido na semana a cota proporcional do gasto mensal fixo "
+            "((Gasto Mensal Fixo ÷ Dias do Mês) × Dias da Semana) para decidir entre saque semanal ou fechamento mensal."
+        )
+
+        hoje_sem = date.today()
+        segunda_atual = hoje_sem - timedelta(days=hoje_sem.weekday())
+        domingo_atual = segunda_atual + timedelta(days=6)
+
+        idx_colab_sem = nomes_ativos.index(colab_prod) if colab_prod in nomes_ativos else 0
+
+        if modo_celular:
+            colab_sem = st.selectbox("Funcionária", nomes_ativos, index=idx_colab_sem, key="sem_colab_mob")
+            cs1, cs2 = st.columns(2)
+            dt_ini_sem = cs1.date_input("Início da Semana", value=segunda_atual, key="sem_ini_mob")
+            dt_fim_sem = cs2.date_input("Fim da Semana", value=domingo_atual, key="sem_fim_mob")
+        else:
+            cs1, cs2, cs3 = st.columns([1.5, 1, 1])
+            colab_sem = cs1.selectbox("Funcionária", nomes_ativos, index=idx_colab_sem, key="sem_colab_desk")
+            dt_ini_sem = cs2.date_input("Início da Semana", value=segunda_atual, key="sem_ini_desk")
+            dt_fim_sem = cs3.date_input("Fim da Semana", value=domingo_atual, key="sem_fim_desk")
+
+        if dt_fim_sem < dt_ini_sem:
+            st.warning("A data final da semana deve ser igual ou posterior à data inicial.")
+        else:
+            rel_sem = mod_atelie.calcular_relatorio_semanal_funcionario(
+                data_inicio=dt_ini_sem,
+                data_fim=dt_fim_sem,
+                colaborador=colab_sem,
+            )
+
+            sm1, sm2, sm3, sm4 = st.columns(4)
+            sm1.metric(
+                "Entrou na Semana (Recebido)",
+                formatar_brl(rel_sem["recebido_semana"]),
+                f"A receber: {formatar_brl(rel_sem['a_receber_semana'])}",
+            )
+            sm2.metric(
+                f"Gasto Fixo ({rel_sem['dias_periodo']}d / {rel_sem['dias_mes_ref']}d)",
+                formatar_brl(rel_sem["custo_fixo_semana"]),
+                f"{formatar_brl(rel_sem['custo_fixo_diario'])}/dia",
+            )
+            sm3.metric(
+                "Disponível p/ Saque Semanal",
+                formatar_brl(rel_sem["disponivel_saque"]),
+                "Liberado p/ retirada"
+                if rel_sem["disponivel_saque"] > 0
+                else f"Faltam {formatar_brl(rel_sem['falta_cobrir'])} p/ cobrir fixo",
+            )
+            sm4.metric(
+                "Produção & Horas na Semana",
+                f"{rel_sem['pecas_concluidas']:g} pç",
+                f"{rel_sem['horas_normais']:.2f}h + {rel_sem['horas_extras']:.2f}h extra",
+            )
+
+            dt_ini_br = dt_ini_sem.strftime("%d/%m/%Y")
+            dt_fim_br = dt_fim_sem.strftime("%d/%m/%Y")
+
+            if rel_sem["disponivel_saque"] > 0:
+                bloco_decisao = (
+                    f"✅ *Disponível para retirada esta semana:* *{formatar_brl(rel_sem['disponivel_saque'])}*\n\n"
+                    f"Me confirma por aqui se você prefere *receber esse valor agora* ou *deixar acumulado para o fechamento do mês*! 😊"
+                )
+            else:
+                bloco_decisao = (
+                    f"⚠️ *Disponível para retirada esta semana:* *R$ 0,00*\n"
+                    f"_(Ainda faltam {formatar_brl(rel_sem['falta_cobrir'])} para cobrir a cota dos custos fixos desta semana.)_\n\n"
+                    f"Esse saldo fica acumulado para o fechamento do mês! Qualquer dúvida me avisa. 😊"
+                )
+
+            linha_a_receber = (
+                f"• *A receber de clientes (semana):* {formatar_brl(rel_sem['a_receber_semana'])}\n"
+                if rel_sem["a_receber_semana"] > 0
+                else ""
+            )
+
+            msg_semanal_wpp = (
+                f"Oi, *{colab_sem}*! Tudo bem? 🧵✨\n"
+                f"Segue o resumo da sua semana no ateliê (*{dt_ini_br} a {dt_fim_br}*):\n\n"
+                f"• *Entrou no caixa (recebido):* {formatar_brl(rel_sem['recebido_semana'])}\n"
+                f"{linha_a_receber}"
+                f"• *Cota gasto fixo ({rel_sem['dias_periodo']} dias de {rel_sem['dias_mes_ref']}):* - {formatar_brl(rel_sem['custo_fixo_semana'])}\n"
+                f"• *Produção / Horas na semana:* {rel_sem['pecas_concluidas']:g} peça(s) | {rel_sem['horas_normais']:.2f}h\n\n"
+                f"{bloco_decisao}"
+            )
+
+            st.caption("Toque no ícone no canto superior direito da caixa abaixo para copiar e enviar no WhatsApp:")
+            st.code(msg_semanal_wpp, language=None)
 
     if not df_atl.empty:
         st.subheader(f"Histórico de Movimentações em {mes_atl}")
