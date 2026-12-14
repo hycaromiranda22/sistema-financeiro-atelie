@@ -21,6 +21,8 @@ STATUS_CONCLUIDOS = (
     "Entregue",
 )
 
+CATEGORIA_RETIRADA_SEMANAL = "Retirada Semanal / Pró-labore"
+
 
 def parse_data_planilha(valor: Any) -> Optional[date]:
     """Converte datas vindas do Google Sheets (YYYY-MM-DD ou DD/MM/YYYY) em date."""
@@ -54,7 +56,13 @@ def calcular_jornada_diaria(
     dt_ent = datetime.combine(base, entrada)
     dt_sai = datetime.combine(base, saida_final)
 
-    if teve_almoco:
+    # Se ambos os campos de almoço estiverem em 00:00, considera automaticamente sem intervalo
+    sem_almoco_efetivo = (
+        not teve_almoco
+        or (saida_almoco == time(0, 0) and volta_almoco == time(0, 0))
+    )
+
+    if not sem_almoco_efetivo:
         if saida_almoco is None or volta_almoco is None:
             raise ValueError("Informe os horários de saída e volta do almoço.")
         dt_alm_sai = datetime.combine(base, saida_almoco)
@@ -62,7 +70,8 @@ def calcular_jornada_diaria(
 
         if not (dt_ent < dt_alm_sai <= dt_alm_vol < dt_sai):
             raise ValueError(
-                "Ordem de horários inválida: use Entrada < Saída Almoço <= Volta Almoço < Saída Final."
+                "Ordem de horários inválida: use Entrada < Saída Almoço <= Volta Almoço < Saída Final "
+                "(ou desmarque 'Teve parada para almoço?')."
             )
 
         min_manha = (dt_alm_sai - dt_ent).total_seconds() / 60.0
@@ -90,8 +99,8 @@ def calcular_jornada_diaria(
         "horas_normais": horas_normais,
         "horas_extras": horas_extras,
         "entrada_str": entrada.strftime("%H:%M"),
-        "saida_almoco_str": saida_almoco.strftime("%H:%M") if (teve_almoco and saida_almoco) else "-",
-        "volta_almoco_str": volta_almoco.strftime("%H:%M") if (teve_almoco and volta_almoco) else "-",
+        "saida_almoco_str": saida_almoco.strftime("%H:%M") if (not sem_almoco_efetivo and saida_almoco) else "-",
+        "volta_almoco_str": volta_almoco.strftime("%H:%M") if (not sem_almoco_efetivo and volta_almoco) else "-",
         "saida_final_str": saida_final.strftime("%H:%M"),
     }
 
@@ -159,6 +168,33 @@ class ModuloAtelieAdmin:
         }
         self.repo.atualizar_celulas_linha("Atelie_Producao_Caixa", linha, mapa)
         return novo_id
+
+    def registrar_retirada_semanal(
+        self,
+        data_pagamento: date,
+        colaborador: str,
+        valor_retirada: float,
+        data_inicio_semana: date,
+        data_fim_semana: date,
+        observacao: str = "",
+    ) -> str:
+        """Lança o pagamento/adiantamento semanal da funcionária como Saída no caixa do Ateliê."""
+        if valor_retirada <= 0:
+            raise ValueError("O valor da retirada semanal deve ser maior que zero.")
+
+        periodo_txt = f"Semana {data_inicio_semana.strftime('%d/%m')} a {data_fim_semana.strftime('%d/%m/%Y')}"
+        obs_final = f"{periodo_txt} | {observacao.strip()}" if observacao.strip() else periodo_txt
+
+        return self.lancar_atelie(
+            data_mov=data_pagamento,
+            movimento="Saída",
+            categoria_servico=CATEGORIA_RETIRADA_SEMANAL,
+            contratante=colaborador.strip(),
+            qtd_pecas=1.0,
+            valor_unitario=round(float(valor_retirada), 2),
+            status_pagamento="Pago",
+            observacao=obs_final,
+        )
 
     def atualizar_status_atelie(
         self,
@@ -400,7 +436,8 @@ class ModuloAtelieAdmin:
     ) -> Dict[str, Any]:
         """
         Calcula o saldo semanal da funcionária descontando o gasto mensal fixo
-        proporcional: (Gasto_Fixo_Mensal / Dias_do_Mes) * Dias_do_Periodo_Referencia.
+        proporcional ((Gasto_Fixo_Mensal / Dias_do_Mes) * Dias_da_Semana) e
+        eventuais retiradas semanais já pagas no período.
         """
         if data_fim < data_inicio:
             raise ValueError("A data final deve ser igual ou posterior à data inicial.")
@@ -433,19 +470,29 @@ class ModuloAtelieAdmin:
         recebido_semana = 0.0
         a_receber_semana = 0.0
         pecas_concluidas = 0.0
+        retiradas_ja_pagas = 0.0
 
         if not df_atl.empty:
             for _, r in df_atl.iterrows():
-                if str(r.get("Movimento", "")).strip() != "Entrada":
+                mov = str(r.get("Movimento", "")).strip()
+                cat = str(r.get("Categoria_Servico", "")).strip()
+                parte = str(r.get("Contratante_Cliente", "")).strip()
+                dt_reg = parse_data_planilha(r.get("Data", ""))
+                tot = parse_brl_float(r.get("Valor_Total", 0))
+                st_fin = str(r.get("Status_Pagamento", "")).strip()
+
+                if mov == "Saída" and cat == CATEGORIA_RETIRADA_SEMANAL:
+                    if parte == colaborador and st_fin == "Pago":
+                        if dt_reg is not None and data_inicio <= dt_reg <= data_fim:
+                            retiradas_ja_pagas += tot
+                    continue
+
+                if mov != "Entrada":
                     continue
 
                 resp = str(r.get("Responsavel_Producao", "")).strip() or "Daynna"
                 if qtd_ativos > 1 and resp != colaborador:
                     continue
-
-                dt_reg = parse_data_planilha(r.get("Data", ""))
-                tot = parse_brl_float(r.get("Valor_Total", 0))
-                st_fin = str(r.get("Status_Pagamento", "")).strip()
 
                 if dt_reg is not None and data_inicio <= dt_reg <= data_fim:
                     if st_fin == "Recebido":
@@ -472,9 +519,10 @@ class ModuloAtelieAdmin:
                     horas_normais += parse_brl_float(p.get("Horas_Normais", 0))
                     horas_extras += parse_brl_float(p.get("Horas_Extras", 0))
 
-        saldo_liquido = round(recebido_semana - custo_fixo_funcionario, 2)
-        disponivel_saque = round(max(0.0, saldo_liquido), 2)
-        falta_cobrir = round(max(0.0, -saldo_liquido), 2)
+        saldo_bruto_semana = round(recebido_semana - custo_fixo_funcionario, 2)
+        saldo_apos_retiradas = round(saldo_bruto_semana - retiradas_ja_pagas, 2)
+        disponivel_saque = round(max(0.0, saldo_apos_retiradas), 2)
+        falta_cobrir = round(max(0.0, -saldo_bruto_semana), 2)
 
         return {
             "data_inicio": data_inicio,
@@ -488,6 +536,7 @@ class ModuloAtelieAdmin:
             "custo_fixo_semana": custo_fixo_funcionario,
             "recebido_semana": round(recebido_semana, 2),
             "a_receber_semana": round(a_receber_semana, 2),
+            "retiradas_ja_pagas": round(retiradas_ja_pagas, 2),
             "disponivel_saque": disponivel_saque,
             "falta_cobrir": falta_cobrir,
             "pecas_concluidas": round(pecas_concluidas, 1),
@@ -597,30 +646,37 @@ class ModuloAtelieAdmin:
         colaborador: str = "Daynna",
         reserva_acumulada_anterior: float = 0.0,
     ) -> Dict[str, Any]:
-        """Calcula o pró-labore liberado e valida o gatilho de reserva (3 a 6 meses) para horas extras."""
+        """Calcula o pró-labore liberado (já descontando retiradas semanais) e valida horas extras."""
         config = self.repo.carregar_config()
         df_atl = self.repo.ler_aba_df("Atelie_Producao_Caixa")
         df_ponto = self.repo.ler_aba_df("Admin_Ponto_Diario")
 
         faturamento_recebido = 0.0
         faturamento_a_receber = 0.0
-        saidas_pagas_mes = 0.0
+        saidas_operacionais_mes = 0.0
+        retiradas_semanais_mes = 0.0
 
         if not df_atl.empty:
             df_mes = df_atl[df_atl["Mes_Ref"] == mes_ref]
             for _, r in df_mes.iterrows():
                 tot = parse_brl_float(r["Valor_Total"])
                 mov = str(r["Movimento"]).strip()
+                cat = str(r.get("Categoria_Servico", "")).strip()
+                parte = str(r.get("Contratante_Cliente", "")).strip()
                 st = str(r["Status_Pagamento"]).strip()
                 if mov == "Entrada" and st == "Recebido":
                     faturamento_recebido += tot
                 elif mov == "Entrada" and st == "A Receber":
                     faturamento_a_receber += tot
                 elif mov == "Saída" and st == "Pago":
-                    saidas_pagas_mes += tot
+                    if cat == CATEGORIA_RETIRADA_SEMANAL:
+                        if parte == colaborador:
+                            retiradas_semanais_mes += tot
+                    else:
+                        saidas_operacionais_mes += tot
 
         custo_fixo_minimo = config.get("custo_fixo_atelie", 790.0)
-        custos_considerados = max(custo_fixo_minimo, saidas_pagas_mes)
+        custos_considerados = max(custo_fixo_minimo, saidas_operacionais_mes)
         saldo_pos_custos = max(0.0, faturamento_recebido - custos_considerados)
 
         horas_normais = 0.0
@@ -640,8 +696,9 @@ class ModuloAtelieAdmin:
         pct_horas = min(1.0, horas_normais / meta_horas) if meta_horas > 0 else 0.0
         teto_proporcional = round(teto_prolabore * pct_horas, 2)
         salario_liberado = round(min(saldo_pos_custos, teto_proporcional), 2)
+        saldo_salario_a_pagar = round(max(0.0, salario_liberado - retiradas_semanais_mes), 2)
 
-        sobra_apos_salario = round(max(0.0, saldo_pos_custos - salario_liberado), 2)
+        sobra_apos_salario = round(max(0.0, saldo_pos_custos - max(salario_liberado, retiradas_semanais_mes)), 2)
         reserva_total_disponivel = round(reserva_acumulada_anterior + sobra_apos_salario, 2)
 
         pode_pagar_hora_extra = (
@@ -669,6 +726,8 @@ class ModuloAtelieAdmin:
             "pct_meta_horas": round(pct_horas * 100, 1),
             "teto_salario_proporcional": teto_proporcional,
             "salario_liberado": salario_liberado,
+            "retiradas_semanais_pagas": round(retiradas_semanais_mes, 2),
+            "saldo_salario_a_pagar": saldo_salario_a_pagar,
             "horas_extras": round(horas_extras, 2),
             "pode_pagar_hora_extra": pode_pagar_hora_extra,
             "pagamento_hora_extra_liberado": pagamento_hora_extra,
