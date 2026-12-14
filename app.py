@@ -810,9 +810,15 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
         else "💰 Baixa Financeira (A Receber / Pendente)"
     )
 
-    tab_novo_atl, tab_enc_atl, tab_baixa_atl, tab_sem_atl = st.tabs(
-        ["➕ Novo Lançamento", titulo_tab_enc, titulo_tab_fin, "📅 Relatório Semanal (WhatsApp)"]
-    )
+    if st.session_state.admin_autenticado:
+        tab_novo_atl, tab_enc_atl, tab_baixa_atl, tab_sem_atl = st.tabs(
+            ["➕ Novo Lançamento", titulo_tab_enc, titulo_tab_fin, "📅 Relatório Semanal (WhatsApp)"]
+        )
+    else:
+        tab_novo_atl, tab_enc_atl, tab_baixa_atl = st.tabs(
+            ["➕ Novo Lançamento", titulo_tab_enc, titulo_tab_fin]
+        )
+        tab_sem_atl = None
 
     if "atl_form_seq" not in st.session_state:
         st.session_state.atl_form_seq = 0
@@ -1270,193 +1276,200 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
     # --------------------------------------------------------------------------
     # SUB-ABA 4: RELATÓRIO SEMANAL POR FUNCIONÁRIA (WHATSAPP + RETIRADA RÁPIDA)
     # --------------------------------------------------------------------------
-    with tab_sem_atl:
-        st.subheader("📅 Fechamento Semanal por Funcionária")
-        st.caption(
-            "Desconta do valor recebido na semana a cota proporcional do gasto mensal fixo "
-            "((Gasto Mensal Fixo ÷ Dias do Mês) × Dias da Semana) e eventuais retiradas já feitas no período."
-        )
-
-        hoje_sem = date.today()
-        segunda_atual = hoje_sem - timedelta(days=hoje_sem.weekday())
-        domingo_atual = segunda_atual + timedelta(days=6)
-
-        idx_colab_sem = nomes_ativos.index(colab_prod) if colab_prod in nomes_ativos else 0
-
-        if modo_celular:
-            colab_sem = st.selectbox("Funcionária", nomes_ativos, index=idx_colab_sem, key="sem_colab_mob")
-            cs1, cs2 = st.columns(2)
-            dt_ini_sem = cs1.date_input("Início da Semana", value=segunda_atual, key="sem_ini_mob")
-            dt_fim_sem = cs2.date_input("Fim da Semana", value=domingo_atual, key="sem_fim_mob")
-        else:
-            cs1, cs2, cs3 = st.columns([1.5, 1, 1])
-            colab_sem = cs1.selectbox("Funcionária", nomes_ativos, index=idx_colab_sem, key="sem_colab_desk")
-            dt_ini_sem = cs2.date_input("Início da Semana", value=segunda_atual, key="sem_ini_desk")
-            dt_fim_sem = cs3.date_input("Fim da Semana", value=domingo_atual, key="sem_fim_desk")
-
-        if dt_fim_sem < dt_ini_sem:
-            st.warning("A data final da semana deve ser igual ou posterior à data inicial.")
-        else:
-            rel_sem = mod_atelie.calcular_relatorio_semanal_funcionario(
-                data_inicio=dt_ini_sem,
-                data_fim=dt_fim_sem,
-                colaborador=colab_sem,
-            )
-
-            sm1, sm2, sm3, sm4 = st.columns(4)
-            sm1.metric(
-                "Entrou na Semana (Recebido)",
-                formatar_brl(rel_sem["recebido_semana"]),
-                f"A receber: {formatar_brl(rel_sem['a_receber_semana'])}",
-            )
-            sm2.metric(
-                f"Gasto Fixo ({rel_sem['dias_periodo']}d / {rel_sem['dias_mes_ref']}d)",
-                formatar_brl(rel_sem["custo_fixo_semana"]),
-                f"{formatar_brl(rel_sem['custo_fixo_diario'])}/dia",
-            )
-            sm3.metric(
-                "Disponível p/ Saque Semanal",
-                formatar_brl(rel_sem["disponivel_saque"]),
-                f"Já retirado: {formatar_brl(rel_sem['retiradas_ja_pagas'])}"
-                if rel_sem["retiradas_ja_pagas"] > 0
-                else (
-                    "Liberado p/ retirada"
-                    if rel_sem["disponivel_saque"] > 0
-                    else f"Faltam {formatar_brl(rel_sem['falta_cobrir'])} p/ cobrir fixo"
-                ),
-            )
-            sm4.metric(
-                "Produção & Horas na Semana",
-                f"{rel_sem['pecas_concluidas']:g} pç",
-                f"{rel_sem['horas_normais']:.2f}h + {rel_sem['horas_extras']:.2f}h extra",
-            )
-
-            dt_ini_br = dt_ini_sem.strftime("%d/%m/%Y")
-            dt_fim_br = dt_fim_sem.strftime("%d/%m/%Y")
-
-            if rel_sem["disponivel_saque"] > 0:
-                bloco_decisao = (
-                    f"✅ *Disponível para retirada esta semana:* *{formatar_brl(rel_sem['disponivel_saque'])}*\n\n"
-                    f"Me confirma por aqui se você prefere *receber esse valor agora* ou *deixar acumulado para o fechamento do mês*! 😊"
+    if tab_sem_atl is not None and st.session_state.admin_autenticado:
+        with tab_sem_atl:
+            if not hasattr(mod_atelie, "calcular_relatorio_semanal_funcionario"):
+                st.cache_resource.clear()
+                st.error(
+                    "O arquivo 'modulo_atelie_admin.py' no GitHub ainda está desatualizado. "
+                    "Envie o 'modulo_atelie_admin.py' atualizado via git push e reinicie o app."
                 )
+                st.stop()
+            st.subheader("📅 Fechamento Semanal por Funcionária")
+            st.caption(
+                "Desconta do valor recebido na semana a cota proporcional do gasto mensal fixo "
+                "((Gasto Mensal Fixo ÷ Dias do Mês) × Dias da Semana) e eventuais retiradas já feitas no período."
+            )
+
+            hoje_sem = date.today()
+            segunda_atual = hoje_sem - timedelta(days=hoje_sem.weekday())
+            domingo_atual = segunda_atual + timedelta(days=6)
+
+            idx_colab_sem = nomes_ativos.index(colab_prod) if colab_prod in nomes_ativos else 0
+
+            if modo_celular:
+                colab_sem = st.selectbox("Funcionária", nomes_ativos, index=idx_colab_sem, key="sem_colab_mob")
+                cs1, cs2 = st.columns(2)
+                dt_ini_sem = cs1.date_input("Início da Semana", value=segunda_atual, key="sem_ini_mob")
+                dt_fim_sem = cs2.date_input("Fim da Semana", value=domingo_atual, key="sem_fim_mob")
             else:
-                bloco_decisao = (
-                    f"⚠️ *Disponível para retirada esta semana:* *R$ 0,00*\n"
-                    f"_(Ainda faltam {formatar_brl(rel_sem['falta_cobrir'])} para cobrir a cota dos custos fixos desta semana.)_\n\n"
-                    f"Esse saldo fica acumulado para o fechamento do mês! Qualquer dúvida me avisa. 😊"
+                cs1, cs2, cs3 = st.columns([1.5, 1, 1])
+                colab_sem = cs1.selectbox("Funcionária", nomes_ativos, index=idx_colab_sem, key="sem_colab_desk")
+                dt_ini_sem = cs2.date_input("Início da Semana", value=segunda_atual, key="sem_ini_desk")
+                dt_fim_sem = cs3.date_input("Fim da Semana", value=domingo_atual, key="sem_fim_desk")
+
+            if dt_fim_sem < dt_ini_sem:
+                st.warning("A data final da semana deve ser igual ou posterior à data inicial.")
+            else:
+                rel_sem = mod_atelie.calcular_relatorio_semanal_funcionario(
+                    data_inicio=dt_ini_sem,
+                    data_fim=dt_fim_sem,
+                    colaborador=colab_sem,
                 )
 
-            linha_a_receber = (
-                f"• *A receber de clientes (semana):* {formatar_brl(rel_sem['a_receber_semana'])}\n"
-                if rel_sem["a_receber_semana"] > 0
-                else ""
-            )
-            linha_ja_retirado = (
-                f"• *Já retirado nesta semana:* - {formatar_brl(rel_sem['retiradas_ja_pagas'])}\n"
-                if rel_sem["retiradas_ja_pagas"] > 0
-                else ""
-            )
-
-            msg_semanal_wpp = (
-                f"Oi, *{colab_sem}*! Tudo bem? 🧵✨\n"
-                f"Segue o resumo da sua semana no ateliê (*{dt_ini_br} a {dt_fim_br}*):\n\n"
-                f"• *Entrou no caixa (recebido):* {formatar_brl(rel_sem['recebido_semana'])}\n"
-                f"{linha_a_receber}"
-                f"• *Cota gasto fixo ({rel_sem['dias_periodo']} dias de {rel_sem['dias_mes_ref']}):* - {formatar_brl(rel_sem['custo_fixo_semana'])}\n"
-                f"{linha_ja_retirado}"
-                f"• *Produção / Horas na semana:* {rel_sem['pecas_concluidas']:g} peça(s) | {rel_sem['horas_normais']:.2f}h\n\n"
-                f"{bloco_decisao}"
-            )
-
-            st.caption("Toque no ícone no canto superior direito da caixa abaixo para copiar e enviar no WhatsApp:")
-            st.code(msg_semanal_wpp, language=None)
-
-            st.divider()
-            with st.container(border=True):
-                st.markdown(f"**💸 Registrar Retirada Semanal de {colab_sem} no Caixa**")
-                st.caption(
-                    "Use este botão caso a funcionária opte por sacar na semana. "
-                    "O valor sai do caixa do Ateliê como 'Retirada Semanal / Pró-labore' (sem inflar os custos fixos)."
+                sm1, sm2, sm3, sm4 = st.columns(4)
+                sm1.metric(
+                    "Entrou na Semana (Recebido)",
+                    formatar_brl(rel_sem["recebido_semana"]),
+                    f"A receber: {formatar_brl(rel_sem['a_receber_semana'])}",
                 )
-                valor_sugerido_saque = rel_sem["disponivel_saque"] if rel_sem["disponivel_saque"] > 0 else 50.0
+                sm2.metric(
+                    f"Gasto Fixo ({rel_sem['dias_periodo']}d / {rel_sem['dias_mes_ref']}d)",
+                    formatar_brl(rel_sem["custo_fixo_semana"]),
+                    f"{formatar_brl(rel_sem['custo_fixo_diario'])}/dia",
+                )
+                sm3.metric(
+                    "Disponível p/ Saque Semanal",
+                    formatar_brl(rel_sem["disponivel_saque"]),
+                    f"Já retirado: {formatar_brl(rel_sem['retiradas_ja_pagas'])}"
+                    if rel_sem["retiradas_ja_pagas"] > 0
+                    else (
+                        "Liberado p/ retirada"
+                        if rel_sem["disponivel_saque"] > 0
+                        else f"Faltam {formatar_brl(rel_sem['falta_cobrir'])} p/ cobrir fixo"
+                    ),
+                )
+                sm4.metric(
+                    "Produção & Horas na Semana",
+                    f"{rel_sem['pecas_concluidas']:g} pç",
+                    f"{rel_sem['horas_normais']:.2f}h + {rel_sem['horas_extras']:.2f}h extra",
+                )
 
-                with st.form(
-                    f"form_retirada_semanal_{colab_sem}_{dt_ini_sem}_{dt_fim_sem}",
-                    clear_on_submit=False,
-                ):
-                    if modo_celular:
-                        cr1, cr2 = st.columns(2)
-                        dt_saque = cr1.date_input("Data do Pagamento", value=date.today())
-                        val_saque = cr2.number_input(
-                            "Valor da Retirada (R$)",
-                            min_value=0.01,
-                            value=float(valor_sugerido_saque),
-                            step=10.0,
-                            format="%.2f",
-                        )
-                        obs_saque = st.text_input(
-                            "Forma / Observação",
-                            value="Pix",
-                            placeholder="Ex: Pix, Dinheiro em mãos...",
-                        )
-                    else:
-                        cr1, cr2, cr3 = st.columns([1.1, 1.1, 2.0])
-                        dt_saque = cr1.date_input("Data do Pagamento", value=date.today())
-                        val_saque = cr2.number_input(
-                            "Valor da Retirada (R$)",
-                            min_value=0.01,
-                            value=float(valor_sugerido_saque),
-                            step=10.0,
-                            format="%.2f",
-                        )
-                        obs_saque = cr3.text_input(
-                            "Forma / Observação",
-                            value="Pix",
-                            placeholder="Ex: Pix, Dinheiro em mãos...",
-                        )
+                dt_ini_br = dt_ini_sem.strftime("%d/%m/%Y")
+                dt_fim_br = dt_fim_sem.strftime("%d/%m/%Y")
 
-                    eh_titular_casa = colab_sem in ("Daynna", "Mateus")
-                    lancar_na_casa = st.checkbox(
-                        f"Lançar também como entrada de renda ({colab_sem}) na aba 'Casa & Orçamento'",
-                        value=eh_titular_casa,
-                        disabled=not eh_titular_casa,
+                if rel_sem["disponivel_saque"] > 0:
+                    bloco_decisao = (
+                        f"✅ *Disponível para retirada esta semana:* *{formatar_brl(rel_sem['disponivel_saque'])}*\n\n"
+                        f"Me confirma por aqui se você prefere *receber esse valor agora* ou *deixar acumulado para o fechamento do mês*! 😊"
+                    )
+                else:
+                    bloco_decisao = (
+                        f"⚠️ *Disponível para retirada esta semana:* *R$ 0,00*\n"
+                        f"_(Ainda faltam {formatar_brl(rel_sem['falta_cobrir'])} para cobrir a cota dos custos fixos desta semana.)_\n\n"
+                        f"Esse saldo fica acumulado para o fechamento do mês! Qualquer dúvida me avisa. 😊"
                     )
 
-                    if st.form_submit_button(
-                        f"💸 Confirmar Pagamento Semanal ({formatar_brl(val_saque)})",
-                        type="primary",
-                        use_container_width=True,
-                    ):
-                        try:
-                            id_ret = mod_atelie.registrar_retirada_semanal(
-                                data_pagamento=dt_saque,
-                                colaborador=colab_sem,
-                                valor_retirada=val_saque,
-                                data_inicio_semana=dt_ini_sem,
-                                data_fim_semana=dt_fim_sem,
-                                observacao=obs_saque,
-                            )
-                            msg_ok = f"Retirada {id_ret} ({formatar_brl(val_saque)}) lançada no Ateliê!"
-                            if lancar_na_casa and eh_titular_casa:
-                                id_casa_ret = mod_casa.lancar_movimento_casa(
-                                    data_mov=dt_saque,
-                                    movimento="Entrada",
-                                    descricao=f"Retirada Semanal Ateliê ({dt_ini_br} a {dt_fim_br})",
-                                    categoria="Salário / Pró-labore",
-                                    tipo_orcamento="Renda",
-                                    titular=colab_sem,
-                                    forma_pagamento="Débito / Pix / Dinheiro",
-                                    valor_cheio=val_saque,
-                                    parcela_atual=1,
-                                    total_parcelas=1,
-                                    status="Recebido",
-                                )
-                                msg_ok += f" Também registrada na Casa sob {id_casa_ret}."
-                            st.success(msg_ok)
-                            st.rerun()
-                        except Exception as e:
-                            st.error(f"Erro ao registrar retirada semanal: {e}")
+                linha_a_receber = (
+                    f"• *A receber de clientes (semana):* {formatar_brl(rel_sem['a_receber_semana'])}\n"
+                    if rel_sem["a_receber_semana"] > 0
+                    else ""
+                )
+                linha_ja_retirado = (
+                    f"• *Já retirado nesta semana:* - {formatar_brl(rel_sem['retiradas_ja_pagas'])}\n"
+                    if rel_sem["retiradas_ja_pagas"] > 0
+                    else ""
+                )
 
+                msg_semanal_wpp = (
+                    f"Oi, *{colab_sem}*! Tudo bem? 🧵✨\n"
+                    f"Segue o resumo da sua semana no ateliê (*{dt_ini_br} a {dt_fim_br}*):\n\n"
+                    f"• *Entrou no caixa (recebido):* {formatar_brl(rel_sem['recebido_semana'])}\n"
+                    f"{linha_a_receber}"
+                    f"• *Cota gasto fixo ({rel_sem['dias_periodo']} dias de {rel_sem['dias_mes_ref']}):* - {formatar_brl(rel_sem['custo_fixo_semana'])}\n"
+                    f"{linha_ja_retirado}"
+                    f"• *Produção / Horas na semana:* {rel_sem['pecas_concluidas']:g} peça(s) | {rel_sem['horas_normais']:.2f}h\n\n"
+                    f"{bloco_decisao}"
+                )
+
+                st.caption("Toque no ícone no canto superior direito da caixa abaixo para copiar e enviar no WhatsApp:")
+                st.code(msg_semanal_wpp, language=None)
+
+                st.divider()
+                with st.container(border=True):
+                    st.markdown(f"**💸 Registrar Retirada Semanal de {colab_sem} no Caixa**")
+                    st.caption(
+                        "Use este botão caso a funcionária opte por sacar na semana. "
+                        "O valor sai do caixa do Ateliê como 'Retirada Semanal / Pró-labore' (sem inflar os custos fixos)."
+                    )
+                    valor_sugerido_saque = rel_sem["disponivel_saque"] if rel_sem["disponivel_saque"] > 0 else 50.0
+
+                    with st.form(
+                        f"form_retirada_semanal_{colab_sem}_{dt_ini_sem}_{dt_fim_sem}",
+                        clear_on_submit=False,
+                    ):
+                        if modo_celular:
+                            cr1, cr2 = st.columns(2)
+                            dt_saque = cr1.date_input("Data do Pagamento", value=date.today())
+                            val_saque = cr2.number_input(
+                                "Valor da Retirada (R$)",
+                                min_value=0.01,
+                                value=float(valor_sugerido_saque),
+                                step=10.0,
+                                format="%.2f",
+                            )
+                            obs_saque = st.text_input(
+                                "Forma / Observação",
+                                value="Pix",
+                                placeholder="Ex: Pix, Dinheiro em mãos...",
+                            )
+                        else:
+                            cr1, cr2, cr3 = st.columns([1.1, 1.1, 2.0])
+                            dt_saque = cr1.date_input("Data do Pagamento", value=date.today())
+                            val_saque = cr2.number_input(
+                                "Valor da Retirada (R$)",
+                                min_value=0.01,
+                                value=float(valor_sugerido_saque),
+                                step=10.0,
+                                format="%.2f",
+                            )
+                            obs_saque = cr3.text_input(
+                                "Forma / Observação",
+                                value="Pix",
+                                placeholder="Ex: Pix, Dinheiro em mãos...",
+                            )
+
+                        eh_titular_casa = colab_sem in ("Daynna", "Mateus")
+                        lancar_na_casa = st.checkbox(
+                            f"Lançar também como entrada de renda ({colab_sem}) na aba 'Casa & Orçamento'",
+                            value=eh_titular_casa,
+                            disabled=not eh_titular_casa,
+                        )
+
+                        if st.form_submit_button(
+                            f"💸 Confirmar Pagamento Semanal ({formatar_brl(val_saque)})",
+                            type="primary",
+                            use_container_width=True,
+                        ):
+                            try:
+                                id_ret = mod_atelie.registrar_retirada_semanal(
+                                    data_pagamento=dt_saque,
+                                    colaborador=colab_sem,
+                                    valor_retirada=val_saque,
+                                    data_inicio_semana=dt_ini_sem,
+                                    data_fim_semana=dt_fim_sem,
+                                    observacao=obs_saque,
+                                )
+                                msg_ok = f"Retirada {id_ret} ({formatar_brl(val_saque)}) lançada no Ateliê!"
+                                if lancar_na_casa and eh_titular_casa:
+                                    id_casa_ret = mod_casa.lancar_movimento_casa(
+                                        data_mov=dt_saque,
+                                        movimento="Entrada",
+                                        descricao=f"Retirada Semanal Ateliê ({dt_ini_br} a {dt_fim_br})",
+                                        categoria="Salário / Pró-labore",
+                                        tipo_orcamento="Renda",
+                                        titular=colab_sem,
+                                        forma_pagamento="Débito / Pix / Dinheiro",
+                                        valor_cheio=val_saque,
+                                        parcela_atual=1,
+                                        total_parcelas=1,
+                                        status="Recebido",
+                                    )
+                                    msg_ok += f" Também registrada na Casa sob {id_casa_ret}."
+                                st.success(msg_ok)
+                                st.rerun()
+                            except Exception as e:
+                                st.error(f"Erro ao registrar retirada semanal: {e}")
     if not df_atl.empty:
         st.subheader(f"Histórico de Movimentações em {mes_atl}")
         df_atl_mes = df_atl[df_atl["Mes_Ref"] == mes_atl]

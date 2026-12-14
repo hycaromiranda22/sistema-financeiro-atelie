@@ -426,7 +426,7 @@ class ModuloAtelieAdmin:
         raise ValueError(f"Parâmetro '{chave_sistema}' não encontrado na Admin_Config.")
 
     # --------------------------------------------------------------------------
-    # 4. RELATÓRIO SEMANAL POR FUNCIONÁRIA (VALOR DISPONÍVEL NA SEMANA)
+    # 4. RELATÓRIO SEMANAL POR FUNCIONÁRIA (EXCLUSIVO ADMINISTRADOR)
     # --------------------------------------------------------------------------
     def calcular_relatorio_semanal_funcionario(
         self,
