@@ -1274,7 +1274,7 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                         st.error(f"Erro ao atualizar status: {e}")
 
     # --------------------------------------------------------------------------
-    # SUB-ABA 4: RELATÓRIO SEMANAL POR FUNCIONÁRIA (WHATSAPP + RETIRADA RÁPIDA)
+    # SUB-ABA 4: RELATÓRIO SEMANAL POR FUNCIONÁRIA (EXCLUSIVO ADMINISTRADOR)
     # --------------------------------------------------------------------------
     if tab_sem_atl is not None and st.session_state.admin_autenticado:
         with tab_sem_atl:
@@ -1285,10 +1285,12 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                     "Envie o 'modulo_atelie_admin.py' atualizado via git push e reinicie o app."
                 )
                 st.stop()
+
             st.subheader("📅 Fechamento Semanal por Funcionária")
             st.caption(
-                "Desconta do valor recebido na semana a cota proporcional do gasto mensal fixo "
-                "((Gasto Mensal Fixo ÷ Dias do Mês) × Dias da Semana) e eventuais retiradas já feitas no período."
+                "Calcula automaticamente conforme o regime cadastrado na Admin_Equipe: desconta a cota "
+                "proporcional do gasto fixo ((Gasto Fixo ÷ Dias do Mês) × Dias da Semana) e limita a retirada "
+                "ao teto proporcional às horas/dias trabalhados na semana (sem distribuir lucros antes da reserva)."
             )
 
             hoje_sem = date.today()
@@ -1317,52 +1319,77 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                     colaborador=colab_sem,
                 )
 
+                eh_prolabore = bool(rel_sem.get("eh_prolabore", False))
+                regime_txt = str(rel_sem.get("regime", "Pró-labore"))
+                valor_hora_ref = float(rel_sem.get("valor_hora", 0.0))
+                teto_horas_sem = float(rel_sem.get("teto_horas_semana", 0.0))
+                retido_atelie = float(rel_sem.get("retido_caixa_atelie", 0.0))
+                caixa_liq_atelie = float(rel_sem.get("saldo_caixa_atelie_pos_fixo", 0.0))
+
+                st.caption(
+                    f"Perfil detectado automaticamente na equipe: **{colab_sem}** • "
+                    f"Regime: **{regime_txt}** • Base: **{formatar_brl(rel_sem.get('valor_base_mes', 0.0))}/mês** "
+                    f"({formatar_brl(valor_hora_ref)}/h)"
+                )
+
                 sm1, sm2, sm3, sm4 = st.columns(4)
-                sm1.metric(
-                    "Entrou na Semana (Recebido)",
-                    formatar_brl(rel_sem["recebido_semana"]),
-                    f"A receber: {formatar_brl(rel_sem['a_receber_semana'])}",
-                )
-                sm2.metric(
-                    f"Gasto Fixo ({rel_sem['dias_periodo']}d / {rel_sem['dias_mes_ref']}d)",
-                    formatar_brl(rel_sem["custo_fixo_semana"]),
-                    f"{formatar_brl(rel_sem['custo_fixo_diario'])}/dia",
-                )
-                sm3.metric(
-                    "Disponível p/ Saque Semanal",
-                    formatar_brl(rel_sem["disponivel_saque"]),
-                    f"Já retirado: {formatar_brl(rel_sem['retiradas_ja_pagas'])}"
-                    if rel_sem["retiradas_ja_pagas"] > 0
-                    else (
-                        "Liberado p/ retirada"
-                        if rel_sem["disponivel_saque"] > 0
-                        else f"Faltam {formatar_brl(rel_sem['falta_cobrir'])} p/ cobrir fixo"
-                    ),
-                )
-                sm4.metric(
-                    "Produção & Horas na Semana",
-                    f"{rel_sem['pecas_concluidas']:g} pç",
-                    f"{rel_sem['horas_normais']:.2f}h + {rel_sem['horas_extras']:.2f}h extra",
-                )
+                if eh_prolabore:
+                    sm1.metric(
+                        "Caixa Líquido Ateliê (Semana)",
+                        formatar_brl(caixa_liq_atelie),
+                        f"Entrou {formatar_brl(rel_sem['recebido_atelie_semana'])} - Fixo {formatar_brl(rel_sem['custo_fixo_atelie_semana'])}",
+                    )
+                    sm2.metric(
+                        "Horas & Teto da Semana",
+                        f"{rel_sem['horas_normais']:.2f} h",
+                        f"Teto horas: {formatar_brl(teto_horas_sem)} ({formatar_brl(valor_hora_ref)}/h)",
+                    )
+                    sm3.metric(
+                        "Pró-labore Liberado (Saque)",
+                        formatar_brl(rel_sem["disponivel_saque"]),
+                        f"Já retirado: {formatar_brl(rel_sem['retiradas_ja_pagas'])}"
+                        if rel_sem["retiradas_ja_pagas"] > 0
+                        else (
+                            "Liberado p/ retirada"
+                            if rel_sem["disponivel_saque"] > 0
+                            else f"Faltam {formatar_brl(rel_sem['falta_cobrir'])} p/ cobrir fixo"
+                        ),
+                    )
+                    sm4.metric(
+                        "Fica Retido no Ateliê (Reserva)",
+                        formatar_brl(retido_atelie),
+                        "Sem distribuição de lucros",
+                    )
+                else:
+                    sm1.metric(
+                        "Horas / Dias na Semana",
+                        f"{rel_sem['horas_normais']:.2f} h",
+                        f"+ {rel_sem['horas_extras']:.2f}h extra | {rel_sem['dias_trabalhados_sem']} dia(s)",
+                    )
+                    sm2.metric(
+                        "Produção na Semana",
+                        f"{rel_sem['pecas_concluidas']:g} pç",
+                        f"Valor/hora: {formatar_brl(valor_hora_ref)}/h",
+                    )
+                    sm3.metric(
+                        "Teto pelas Horas Trabalhadas",
+                        formatar_brl(teto_horas_sem),
+                        f"Cota fixo ({rel_sem['dias_periodo']}d): {formatar_brl(rel_sem['custo_fixo_semana'])}",
+                    )
+                    sm4.metric(
+                        "Disponível p/ Saque Semanal",
+                        formatar_brl(rel_sem["disponivel_saque"]),
+                        f"Já retirado: {formatar_brl(rel_sem['retiradas_ja_pagas'])}"
+                        if rel_sem["retiradas_ja_pagas"] > 0
+                        else "Liberado p/ pagamento",
+                    )
 
                 dt_ini_br = dt_ini_sem.strftime("%d/%m/%Y")
                 dt_fim_br = dt_fim_sem.strftime("%d/%m/%Y")
 
-                if rel_sem["disponivel_saque"] > 0:
-                    bloco_decisao = (
-                        f"✅ *Disponível para retirada esta semana:* *{formatar_brl(rel_sem['disponivel_saque'])}*\n\n"
-                        f"Me confirma por aqui se você prefere *receber esse valor agora* ou *deixar acumulado para o fechamento do mês*! 😊"
-                    )
-                else:
-                    bloco_decisao = (
-                        f"⚠️ *Disponível para retirada esta semana:* *R$ 0,00*\n"
-                        f"_(Ainda faltam {formatar_brl(rel_sem['falta_cobrir'])} para cobrir a cota dos custos fixos desta semana.)_\n\n"
-                        f"Esse saldo fica acumulado para o fechamento do mês! Qualquer dúvida me avisa. 😊"
-                    )
-
                 linha_a_receber = (
-                    f"• *A receber de clientes (semana):* {formatar_brl(rel_sem['a_receber_semana'])}\n"
-                    if rel_sem["a_receber_semana"] > 0
+                    f"• *A receber de clientes (semana):* {formatar_brl(rel_sem['a_receber_atelie_semana'])}\n"
+                    if rel_sem["a_receber_atelie_semana"] > 0
                     else ""
                 )
                 linha_ja_retirado = (
@@ -1370,17 +1397,102 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                     if rel_sem["retiradas_ja_pagas"] > 0
                     else ""
                 )
-
-                msg_semanal_wpp = (
-                    f"Oi, *{colab_sem}*! Tudo bem? 🧵✨\n"
-                    f"Segue o resumo da sua semana no ateliê (*{dt_ini_br} a {dt_fim_br}*):\n\n"
-                    f"• *Entrou no caixa (recebido):* {formatar_brl(rel_sem['recebido_semana'])}\n"
-                    f"{linha_a_receber}"
-                    f"• *Cota gasto fixo ({rel_sem['dias_periodo']} dias de {rel_sem['dias_mes_ref']}):* - {formatar_brl(rel_sem['custo_fixo_semana'])}\n"
-                    f"{linha_ja_retirado}"
-                    f"• *Produção / Horas na semana:* {rel_sem['pecas_concluidas']:g} peça(s) | {rel_sem['horas_normais']:.2f}h\n\n"
-                    f"{bloco_decisao}"
+                txt_extras = (
+                    f" (+ {rel_sem['horas_extras']:.2f}h extras)"
+                    if rel_sem["horas_extras"] > 0
+                    else ""
                 )
+
+                if eh_prolabore:
+                    tipo_msg_prolabore = st.radio(
+                        "Modelo de Mensagem (Regime Pró-labore)",
+                        [
+                            "📊 1. Completo: Caixa do Ateliê + Pró-labore",
+                            "⏱️ 2. Resumo de Horas & Pró-labore",
+                        ],
+                        horizontal=True,
+                        key="radio_msg_prolabore",
+                    )
+
+                    if tipo_msg_prolabore.startswith("📊"):
+                        if rel_sem["disponivel_saque"] > 0:
+                            bloco_decisao_comp = (
+                                f"✅ *Seu Pró-labore disponível para retirada:* *{formatar_brl(rel_sem['disponivel_saque'])}*\n"
+                                f"_(Calculado pelas {rel_sem['horas_normais']:.2f}h trabalhadas × {formatar_brl(valor_hora_ref)}/h, limitado ao teto de 1 salário mínimo.)_\n\n"
+                                f"Me confirma por aqui se você prefere *retirar esse pró-labore agora* ou *deixar acumulado para o fechamento do mês*! 😊"
+                            )
+                        else:
+                            bloco_decisao_comp = (
+                                f"⚠️ *Pró-labore disponível para retirada esta semana:* *R$ 0,00*\n"
+                                f"_(Saldo fica acumulado para o fechamento do mês.)_\n\n"
+                                f"Qualquer dúvida me avisa! 😊"
+                            )
+
+                        msg_semanal_wpp = (
+                            f"Oi, *{colab_sem}*! Tudo bem? 🧵✨\n"
+                            f"Segue o fechamento completo da semana no ateliê (*{dt_ini_br} a {dt_fim_br}*):\n\n"
+                            f"*1. RESULTADO DO ATELIÊ (CAIXA)*\n"
+                            f"• *Entrou no caixa (recebido):* {formatar_brl(rel_sem['recebido_atelie_semana'])}\n"
+                            f"{linha_a_receber}"
+                            f"• *Cota gasto fixo ({rel_sem['dias_periodo']} dias de {rel_sem['dias_mes_ref']}):* - {formatar_brl(rel_sem['custo_fixo_atelie_semana'])}\n"
+                            f"• *Saldo líquido do caixa na semana:* {formatar_brl(caixa_liq_atelie)}\n\n"
+                            f"*2. DIVISÃO (PRÓ-LABORE × RESERVA DO ATELIÊ)*\n"
+                            f"• *Horas trabalhadas na semana:* {rel_sem['horas_normais']:.2f}h{txt_extras} | {rel_sem['pecas_concluidas']:g} peça(s)\n"
+                            f"• *Pró-labore referente às horas:* {formatar_brl(rel_sem['remuneracao_bruta_semana'])}\n"
+                            f"{linha_ja_retirado}"
+                            f"• *Fica no caixa / reserva do Ateliê:* *{formatar_brl(retido_atelie)}* _(para reserva de segurança, sem distribuição de lucros)_\n\n"
+                            f"{bloco_decisao_comp}"
+                        )
+                    else:
+                        if rel_sem["disponivel_saque"] > 0:
+                            bloco_decisao_hrs = (
+                                f"✅ *Valor do seu Pró-labore disponível esta semana:* *{formatar_brl(rel_sem['disponivel_saque'])}*\n\n"
+                                f"Me confirma por aqui se você prefere *receber esse valor agora* ou *deixar acumulado para o fechamento do mês*! 😊"
+                            )
+                        else:
+                            bloco_decisao_hrs = (
+                                f"⚠️ *Valor do Pró-labore disponível esta semana:* *R$ 0,00*\n\n"
+                                f"O saldo fica acumulado para o fechamento do mês! Qualquer dúvida me avisa. 😊"
+                            )
+
+                        msg_semanal_wpp = (
+                            f"Oi, *{colab_sem}*! Tudo bem? 🧵✨\n"
+                            f"Segue o resumo das suas horas e pró-labore da semana (*{dt_ini_br} a {dt_fim_br}*):\n\n"
+                            f"• *Horas trabalhadas na semana:* {rel_sem['horas_normais']:.2f}h{txt_extras}\n"
+                            f"• *Peças concluídas na semana:* {rel_sem['pecas_concluidas']:g} peça(s)\n"
+                            f"• *Valor-hora (teto {formatar_brl(rel_sem['valor_base_mes'])} / {rel_sem['meta_horas_mes']:g}h):* {formatar_brl(valor_hora_ref)}/h\n"
+                            f"• *Total referente às horas trabalhadas:* {formatar_brl(rel_sem['remuneracao_bruta_semana'])}\n"
+                            f"{linha_ja_retirado}\n"
+                            f"{bloco_decisao_hrs}"
+                        )
+                else:
+                    # Mensagem automática para funcionária (CLT / Diária / Por Hora)
+                    if rel_sem["disponivel_saque"] > 0:
+                        bloco_decisao_func = (
+                            f"✅ *Valor disponível para receber esta semana:* *{formatar_brl(rel_sem['disponivel_saque'])}*\n\n"
+                            f"Me confirma por aqui se você prefere *receber esse valor esta semana* ou *deixar para receber no fechamento do mês*! 😊"
+                        )
+                    else:
+                        bloco_decisao_func = (
+                            f"⚠️ *Valor disponível para retirada esta semana:* *R$ 0,00*\n\n"
+                            f"O saldo das suas horas fica registrado para o fechamento do mês! Qualquer dúvida me avisa. 😊"
+                        )
+
+                    detalhe_jornada = (
+                        f"{rel_sem['dias_trabalhados_sem']} dia(s) trabalhado(s) ({rel_sem['horas_normais']:.2f}h)"
+                        if regime_txt == "Diária"
+                        else f"{rel_sem['horas_normais']:.2f}h{txt_extras}"
+                    )
+
+                    msg_semanal_wpp = (
+                        f"Oi, *{colab_sem}*! Tudo bem? 🧵✨\n"
+                        f"Segue o resumo da sua semana no ateliê (*{dt_ini_br} a {dt_fim_br}*):\n\n"
+                        f"• *Horas trabalhadas na semana:* {detalhe_jornada}\n"
+                        f"• *Peças concluídas na semana:* {rel_sem['pecas_concluidas']:g} peça(s)\n"
+                        f"• *Valor referente às horas trabalhadas:* {formatar_brl(rel_sem['remuneracao_bruta_semana'])}\n"
+                        f"{linha_ja_retirado}\n"
+                        f"{bloco_decisao_func}"
+                    )
 
                 st.caption("Toque no ícone no canto superior direito da caixa abaixo para copiar e enviar no WhatsApp:")
                 st.code(msg_semanal_wpp, language=None)
@@ -1389,8 +1501,8 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                 with st.container(border=True):
                     st.markdown(f"**💸 Registrar Retirada Semanal de {colab_sem} no Caixa**")
                     st.caption(
-                        "Use este botão caso a funcionária opte por sacar na semana. "
-                        "O valor sai do caixa do Ateliê como 'Retirada Semanal / Pró-labore' (sem inflar os custos fixos)."
+                        "O valor sugerido já respeita o teto proporcional às horas trabalhadas na semana. "
+                        "Ao confirmar, sai do caixa do Ateliê como 'Retirada Semanal / Pró-labore' (sem inflar os custos fixos)."
                     )
                     valor_sugerido_saque = rel_sem["disponivel_saque"] if rel_sem["disponivel_saque"] > 0 else 50.0
 
@@ -1429,7 +1541,7 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                                 placeholder="Ex: Pix, Dinheiro em mãos...",
                             )
 
-                        eh_titular_casa = colab_sem in ("Daynna", "Mateus")
+                        eh_titular_casa = eh_prolabore or (colab_sem in ("Daynna", "Mateus"))
                         lancar_na_casa = st.checkbox(
                             f"Lançar também como entrada de renda ({colab_sem}) na aba 'Casa & Orçamento'",
                             value=eh_titular_casa,
@@ -1470,6 +1582,7 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                                 st.rerun()
                             except Exception as e:
                                 st.error(f"Erro ao registrar retirada semanal: {e}")
+
     if not df_atl.empty:
         st.subheader(f"Histórico de Movimentações em {mes_atl}")
         df_atl_mes = df_atl[df_atl["Mes_Ref"] == mes_atl]

@@ -426,7 +426,7 @@ class ModuloAtelieAdmin:
         raise ValueError(f"Parâmetro '{chave_sistema}' não encontrado na Admin_Config.")
 
     # --------------------------------------------------------------------------
-    # 4. RELATÓRIO SEMANAL POR FUNCIONÁRIA (EXCLUSIVO ADMINISTRADOR)
+    # 4. RELATÓRIO SEMANAL POR FUNCIONÁRIA (AUTOMÁTICO POR REGIME E HORAS)
     # --------------------------------------------------------------------------
     def calcular_relatorio_semanal_funcionario(
         self,
@@ -435,40 +435,70 @@ class ModuloAtelieAdmin:
         colaborador: str = "Daynna",
     ) -> Dict[str, Any]:
         """
-        Calcula o saldo semanal da funcionária descontando o gasto mensal fixo
-        proporcional ((Gasto_Fixo_Mensal / Dias_do_Mes) * Dias_da_Semana) e
-        eventuais retiradas semanais já pagas no período.
+        Calcula o relatório semanal automaticamente para qualquer colaboradora:
+        1. Cota do gasto mensal fixo proporcional aos dias: (Gasto_Fixo_Mensal / Dias_Mes) * Dias_Semana.
+        2. Teto proporcional às horas/dias trabalhados na semana conforme Admin_Equipe
+           (Valor_Base_Mes / Meta_Horas_Mes * Horas_Normais_Semana), respeitando o teto
+           de 1 salário mínimo / base contratada sem distribuir proventos do Ateliê.
+        3. Separa o que é Pró-labore/Salário liberado na semana do que fica retido no
+           caixa/reserva do Ateliê.
         """
         if data_fim < data_inicio:
             raise ValueError("A data final deve ser igual ou posterior à data inicial.")
 
         config = self.repo.carregar_config()
         custo_fixo_mensal = float(config.get("custo_fixo_atelie", 790.0))
+        reserva_min_atelie = float(config.get("reserva_min_atelie", 2370.0))
 
         df_equipe = self.repo.ler_aba_df("Admin_Equipe")
         qtd_ativos = 1
-        if not df_equipe.empty and "Status" in df_equipe.columns:
-            ativos = df_equipe[df_equipe["Status"].astype(str).str.strip() == "Ativo"]
-            if len(ativos) > 0:
-                qtd_ativos = len(ativos)
+        regime = "Pró-labore"
+        cargo = ""
+        meta_horas_mes = float(config.get("meta_horas_atelie", 176.0))
+        valor_base_mes = float(config.get("teto_prolabore_atelie", 1621.0))
+
+        if not df_equipe.empty:
+            if "Status" in df_equipe.columns:
+                ativos = df_equipe[df_equipe["Status"].astype(str).str.strip() == "Ativo"]
+                if len(ativos) > 0:
+                    qtd_ativos = len(ativos)
+
+            if "Nome" in df_equipe.columns:
+                linha_colab = df_equipe[df_equipe["Nome"].astype(str).str.strip() == colaborador.strip()]
+                if not linha_colab.empty:
+                    r_c = linha_colab.iloc[0]
+                    regime = str(r_c.get("Regime", "Pró-labore")).strip() or "Pró-labore"
+                    cargo = str(r_c.get("Cargo_Funcao", "")).strip()
+                    m_h = parse_brl_float(r_c.get("Meta_Horas_Mes", 0))
+                    v_b = parse_brl_float(r_c.get("Valor_Base_Mes", 0))
+                    if m_h > 0:
+                        meta_horas_mes = m_h
+                    if v_b > 0:
+                        valor_base_mes = v_b
+
+        eh_prolabore = regime.strip().lower() in ("pró-labore", "pro-labore", "prolabore")
+        valor_hora = round(valor_base_mes / meta_horas_mes, 4) if meta_horas_mes > 0 else 0.0
 
         dias_periodo = (data_fim - data_inicio).days + 1
         dias_mes_ref = calendar.monthrange(data_inicio.year, data_inicio.month)[1]
 
-        custo_fixo_periodo_bruto = 0.0
+        custo_fixo_atelie_semana = 0.0
         dia_cursor = data_inicio
         while dia_cursor <= data_fim:
             dias_no_mes_cursor = calendar.monthrange(dia_cursor.year, dia_cursor.month)[1]
-            custo_fixo_periodo_bruto += custo_fixo_mensal / dias_no_mes_cursor
+            custo_fixo_atelie_semana += custo_fixo_mensal / dias_no_mes_cursor
             dia_cursor += timedelta(days=1)
 
+        custo_fixo_atelie_semana = round(custo_fixo_atelie_semana, 2)
         fator_rateio = 1.0 / max(1, qtd_ativos)
-        custo_fixo_funcionario = round(custo_fixo_periodo_bruto * fator_rateio, 2)
+        custo_fixo_funcionario = round(custo_fixo_atelie_semana * fator_rateio, 2)
         custo_fixo_diario = round((custo_fixo_mensal / dias_mes_ref) * fator_rateio, 2)
 
         df_atl = self.repo.ler_aba_df("Atelie_Producao_Caixa")
-        recebido_semana = 0.0
-        a_receber_semana = 0.0
+        recebido_atelie_semana = 0.0
+        a_receber_atelie_semana = 0.0
+        recebido_colab_semana = 0.0
+        a_receber_colab_semana = 0.0
         pecas_concluidas = 0.0
         retiradas_ja_pagas = 0.0
 
@@ -491,25 +521,28 @@ class ModuloAtelieAdmin:
                     continue
 
                 resp = str(r.get("Responsavel_Producao", "")).strip() or "Daynna"
-                if qtd_ativos > 1 and resp != colaborador:
-                    continue
+                eh_da_colab = (qtd_ativos == 1) or (resp == colaborador)
 
                 if dt_reg is not None and data_inicio <= dt_reg <= data_fim:
                     if st_fin == "Recebido":
-                        recebido_semana += tot
+                        recebido_atelie_semana += tot
+                        if eh_da_colab:
+                            recebido_colab_semana += tot
                     elif st_fin == "A Receber":
-                        a_receber_semana += tot
+                        a_receber_atelie_semana += tot
+                        if eh_da_colab:
+                            a_receber_colab_semana += tot
 
                 st_prod = str(r.get("Status_Producao", "")).strip()
-                if st_prod in STATUS_CONCLUIDOS:
+                if st_prod in STATUS_CONCLUIDOS and eh_da_colab:
                     dt_conc = parse_data_planilha(r.get("Data_Conclusao", "")) or dt_reg
                     if dt_conc is not None and data_inicio <= dt_conc <= data_fim:
-                        if qtd_ativos == 1 or resp == colaborador:
-                            pecas_concluidas += parse_brl_float(r.get("Qtd_Pecas", 0))
+                        pecas_concluidas += parse_brl_float(r.get("Qtd_Pecas", 0))
 
         df_ponto = self.repo.ler_aba_df("Admin_Ponto_Diario")
         horas_normais = 0.0
         horas_extras = 0.0
+        datas_trabalhadas_sem = set()
         if not df_ponto.empty:
             for _, p in df_ponto.iterrows():
                 if str(p.get("Colaborador", "")).strip() != colaborador:
@@ -518,24 +551,61 @@ class ModuloAtelieAdmin:
                 if dt_p is not None and data_inicio <= dt_p <= data_fim:
                     horas_normais += parse_brl_float(p.get("Horas_Normais", 0))
                     horas_extras += parse_brl_float(p.get("Horas_Extras", 0))
+                    datas_trabalhadas_sem.add(dt_p)
 
-        saldo_bruto_semana = round(recebido_semana - custo_fixo_funcionario, 2)
-        saldo_apos_retiradas = round(saldo_bruto_semana - retiradas_ja_pagas, 2)
+        dias_trabalhados_sem = len(datas_trabalhadas_sem)
+
+        if regime == "Diária":
+            valor_diaria = (valor_base_mes / 22.0) if valor_base_mes > 300.0 else valor_base_mes
+            teto_horas_semana = round(valor_diaria * dias_trabalhados_sem, 2)
+        else:
+            teto_horas_semana = round(valor_hora * horas_normais, 2)
+
+        saldo_caixa_atelie_pos_fixo = round(recebido_atelie_semana - custo_fixo_atelie_semana, 2)
+        saldo_pos_fixo_colab = round(recebido_colab_semana - custo_fixo_funcionario, 2)
+
+        # O valor máximo da semana respeita tanto a cobertura dos custos fixos quanto o teto pelas horas
+        caixa_base_liberacao = max(0.0, saldo_pos_fixo_colab) if eh_prolabore else max(0.0, saldo_caixa_atelie_pos_fixo)
+        remuneracao_bruta_semana = round(min(caixa_base_liberacao, teto_horas_semana), 2)
+
+        saldo_apos_retiradas = round(remuneracao_bruta_semana - retiradas_ja_pagas, 2)
         disponivel_saque = round(max(0.0, saldo_apos_retiradas), 2)
-        falta_cobrir = round(max(0.0, -saldo_bruto_semana), 2)
+        falta_cobrir = round(max(0.0, -saldo_pos_fixo_colab), 2)
+
+        # Quanto fica retido no caixa/reserva do Ateliê após separar a cota fixa e o pró-labore/salário da semana
+        retido_caixa_atelie = round(
+            max(0.0, saldo_caixa_atelie_pos_fixo - max(remuneracao_bruta_semana, retiradas_ja_pagas)),
+            2,
+        )
 
         return {
             "data_inicio": data_inicio,
             "data_fim": data_fim,
             "colaborador": colaborador,
+            "cargo": cargo,
+            "regime": regime,
+            "eh_prolabore": eh_prolabore,
             "qtd_ativos": qtd_ativos,
+            "meta_horas_mes": round(meta_horas_mes, 2),
+            "valor_base_mes": round(valor_base_mes, 2),
+            "valor_hora": round(valor_hora, 2),
             "dias_periodo": dias_periodo,
             "dias_mes_ref": dias_mes_ref,
+            "dias_trabalhados_sem": dias_trabalhados_sem,
             "custo_fixo_mensal": round(custo_fixo_mensal, 2),
+            "reserva_min_atelie": round(reserva_min_atelie, 2),
             "custo_fixo_diario": custo_fixo_diario,
+            "custo_fixo_atelie_semana": custo_fixo_atelie_semana,
             "custo_fixo_semana": custo_fixo_funcionario,
-            "recebido_semana": round(recebido_semana, 2),
-            "a_receber_semana": round(a_receber_semana, 2),
+            "recebido_atelie_semana": round(recebido_atelie_semana, 2),
+            "a_receber_atelie_semana": round(a_receber_atelie_semana, 2),
+            "recebido_semana": round(recebido_colab_semana, 2),
+            "a_receber_semana": round(a_receber_colab_semana, 2),
+            "saldo_caixa_atelie_pos_fixo": saldo_caixa_atelie_pos_fixo,
+            "saldo_pos_fixo_colab": saldo_pos_fixo_colab,
+            "teto_horas_semana": teto_horas_semana,
+            "remuneracao_bruta_semana": remuneracao_bruta_semana,
+            "retido_caixa_atelie": retido_caixa_atelie,
             "retiradas_ja_pagas": round(retiradas_ja_pagas, 2),
             "disponivel_saque": disponivel_saque,
             "falta_cobrir": falta_cobrir,
