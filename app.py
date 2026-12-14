@@ -750,8 +750,8 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
     k4.metric(
         "Pró-labore Liberado (Horas)",
         formatar_brl(fecho["salario_liberado"]),
-        f"Já retirado: {formatar_brl(fecho['retiradas_semanais_pagas'])}"
-        if fecho["retiradas_semanais_pagas"] > 0
+        f"Já retirado: {formatar_brl(fecho.get('retiradas_semanais_pagas', 0.0))}"
+        if fecho.get("retiradas_semanais_pagas", 0.0) > 0
         else f"{fecho['pct_meta_horas']}% da meta",
     )
 
@@ -1589,8 +1589,8 @@ elif pagina_selecionada == "🔐 Admin: Ponto & Fechamento":
     r3.metric(
         "Salário Liberado (Mês)",
         formatar_brl(resultado["salario_liberado"]),
-        f"Saldo a pagar: {formatar_brl(resultado['saldo_salario_a_pagar'])} (Retirado: {formatar_brl(resultado['retiradas_semanais_pagas'])})"
-        if resultado["retiradas_semanais_pagas"] > 0
+        f"Saldo a pagar: {formatar_brl(resultado.get('saldo_salario_a_pagar', resultado.get('salario_liberado', 0.0)))} (Retirado: {formatar_brl(resultado.get('retiradas_semanais_pagas', 0.0))})"
+        if resultado.get("retiradas_semanais_pagas", 0.0) > 0
         else None,
     )
     r4.metric(
