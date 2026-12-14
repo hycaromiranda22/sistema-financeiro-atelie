@@ -803,3 +803,4 @@ class ModuloAtelieAdmin:
             "pagamento_hora_extra_liberado": pagamento_hora_extra,
             "reserva_atelie_resultante": round(reserva_total_disponivel - pagamento_hora_extra, 2),
         }
+# Sincronizado com app.py (relatorio semanal e teto pro-labore)
