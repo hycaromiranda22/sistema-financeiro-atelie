@@ -682,6 +682,7 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
             """
             **1. Regra de Ouro:** todo pedido deve ser lançado **no dia em que a encomenda chega**, separando o **Dinheiro** (caixa) da **Costura** (andamento da peça):
             * **Status Financeiro:** `Recebido` (dinheiro já entrou no caixa) | `A Receber` (cliente vai pagar na entrega/prazo) | `Pago` / `Pendente` (saídas e compras).
+            * **Data de Pagamento:** preenche automaticamente na data quando já entrou/saiu; se ficar a prazo (`A Receber` / `Pendente`), informa a data prevista de pagamento (e atualiza na baixa financeira quando o dinheiro cair).
             * **Status da Encomenda:** `A Fazer` (na fila) $\\rightarrow$ `Em Produção` (costurando) $\\rightarrow$ `Pronta (Aguardando Retirada)` $\\rightarrow$ `Entregue`.
             """
         )
@@ -716,8 +717,8 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                     "Status Encomenda": "Entregue",
                 },
                 {
-                    "Situação no Ateliê": "Lote entregue para loja parceira (paga no dia 15)",
-                    "Data Lançamento": "Mantém (atualiza no pgto)",
+                    "Situação no Ateliê": "Lote entregue para loja parceira (paga no mês seguinte)",
+                    "Data Lançamento": "Data do pedido",
                     "Prazo Entrega": "Data entrega",
                     "Status Financeiro": "A Receber",
                     "Status Encomenda": "Entregue",
@@ -891,6 +892,23 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                     prod_a = "-"
                     resp_a = "-"
 
+                c_pg1, c_pg2 = st.columns(2)
+                tem_data_pgto_a = c_pg1.checkbox(
+                    "Informar Data de Pagamento",
+                    value=(status_a in ("Recebido", "Pago")),
+                    key=f"atl_has_pgto_{mov_a}_{seq}",
+                )
+                data_pgto_a = (
+                    c_pg2.date_input(
+                        "Data / Previsão de Pagamento",
+                        value=data_a,
+                        help="Data em que o dinheiro entrou/saiu ou data combinada de pagamento (ex.: outro mês).",
+                        key=f"atl_dt_pgto_{mov_a}_{seq}",
+                    )
+                    if tem_data_pgto_a
+                    else None
+                )
+
                 c5, c6 = st.columns(2)
                 qtd_a = c5.number_input("Qtd de Peças", min_value=1.0, value=1.0, step=1.0, key=f"atl_qtd_{seq}")
                 unit_a = c6.number_input("Valor Unitário (R$)", min_value=0.01, step=5.0, format="%.2f", key=f"atl_unit_{seq}")
@@ -931,7 +949,7 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                 )
 
                 if mov_a == "Entrada":
-                    ce1, ce2, ce3 = st.columns([1.2, 1.6, 1.4])
+                    ce1, ce2, ce3, ce4 = st.columns([1.1, 1.5, 1.2, 1.4])
                     data_entrega_a = ce1.date_input(
                         "Prazo de Entrega",
                         value=date.today(),
@@ -950,10 +968,23 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                         help="Funcionária que executará o pedido (usado na média diária de peças).",
                         key=f"atl_resp_{seq}",
                     )
+                    data_pgto_a = ce4.date_input(
+                        "Data / Previsão Pagamento",
+                        value=data_a,
+                        help="Data em que o pagamento ocorreu ou está previsto (ex.: outro mês).",
+                        key=f"atl_dt_pgto_{mov_a}_{seq}",
+                    )
                 else:
                     data_entrega_a = None
                     prod_a = "-"
                     resp_a = "-"
+                    _, c_pg_s = st.columns([2.8, 1.4])
+                    data_pgto_a = c_pg_s.date_input(
+                        "Data / Previsão Pagamento",
+                        value=data_a,
+                        help="Data do pagamento efetuado ou vencimento previsto.",
+                        key=f"atl_dt_pgto_{mov_a}_{seq}",
+                    )
 
                 c6, c7, c8 = st.columns([1, 1, 2.2])
                 qtd_a = c6.number_input("Quantidade de Peças", min_value=1.0, value=1.0, step=1.0, key=f"atl_qtd_{seq}")
@@ -977,6 +1008,7 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                             data_entrega=data_entrega_a,
                             status_producao=prod_a,
                             responsavel_producao=resp_a,
+                            data_pagamento=data_pgto_a,
                         )
                         st.session_state.atl_form_seq += 1
                         st.success(f"Registro {atl_id} salvo no Ateliê!")
@@ -1031,6 +1063,7 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                         "_dt_sort": str(r.get("Data_Entrega", "9999-12-31")),
                         "Prazo": alerta,
                         "Entrega": formatar_data_br(r.get("Data_Entrega", "")),
+                        "Pgto": formatar_data_br(r.get("Data_Pagamento", "")),
                         "ID": r.get("ID", ""),
                         "Cliente": r.get("Contratante_Cliente", ""),
                         "Serviço": r.get("Categoria_Servico", ""),
@@ -1055,7 +1088,7 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                     with st.container(border=True):
                         st.markdown(f"**{item['Prazo']}** — **{item['Cliente']}** ({item['Peças']} pç)")
                         st.caption(
-                            f"{item['ID']} • Entrega: {item['Entrega']} • {item['Serviço']} • "
+                            f"{item['ID']} • Entrega: {item['Entrega']} • Pgto: {item['Pgto']} • {item['Serviço']} • "
                             f"{item['Encomenda']} • {item['Financeiro']} ({item['Total']}) • Resp: {item['Responsável']}"
                         )
             else:
@@ -1083,15 +1116,17 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
 
             resp_atual = str(reg_enc.get("Responsavel_Producao", "")).strip()
             idx_resp = nomes_ativos.index(resp_atual) if resp_atual in nomes_ativos else 0
+            dt_pgto_enc_atual = parse_data_segura(reg_enc.get("Data_Pagamento", "")) or date.today()
 
             with st.form("form_atualizar_encomenda"):
-                ce_1, ce_2, ce_3 = st.columns(3)
+                ce_1, ce_2, ce_3, ce_4 = st.columns(4)
                 novo_st_prod = ce_1.selectbox("Status da Encomenda", STATUS_PRODUCAO_OPCOES, index=idx_prod)
                 novo_st_fin = ce_2.selectbox("Status Financeiro", op_fin_enc, index=idx_fin)
                 novo_resp = ce_3.selectbox("Responsável", nomes_ativos, index=idx_resp)
+                nova_dt_pgto_enc = ce_4.date_input("Data / Previsão Pgto", value=dt_pgto_enc_atual)
 
                 atualizar_dt_caixa = st.checkbox(
-                    "Atualizar data de lançamento/conclusão para hoje (recomendado ao concluir ou receber hoje)",
+                    "Atualizar data de conclusão para hoje ao marcar como Pronta/Entregue",
                     value=True,
                 )
                 obs_enc = st.text_input("Observação (opcional)", placeholder="Ex: Cliente avisado no WhatsApp...")
@@ -1105,6 +1140,7 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                             observacao_extra=obs_enc,
                             novo_status_producao=novo_st_prod,
                             novo_responsavel=novo_resp,
+                            data_pagamento=nova_dt_pgto_enc,
                         )
                         st.success(f"Encomenda {reg_enc['ID']} atualizada ({novo_st_prod} | {novo_st_fin})!")
                         st.rerun()
@@ -1136,6 +1172,7 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                 obs_txt = str(r_m.get("Observacao", "")).strip()
                 detalhe_serv = f"{qtd_txt}x {serv_txt}" + (f" ({obs_txt})" if obs_txt else "")
                 dt_ent_br = formatar_data_br(r_m.get("Data_Entrega", ""))
+                dt_pgto_br = formatar_data_br(r_m.get("Data_Pagamento", ""))
                 val_tot_txt = str(r_m.get("Valor_Total", "")).strip()
                 st_prod_m = str(r_m.get("Status_Producao", "")).strip()
                 st_fin_m = str(r_m.get("Status_Pagamento", "")).strip()
@@ -1143,7 +1180,8 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                 if st_fin_m == "Recebido":
                     linha_pgto = f"• *Pagamento:* {val_tot_txt} (Já pago ✅)"
                 else:
-                    linha_pgto = f"• *Valor a acertar na retirada:* {val_tot_txt}"
+                    extra_venc = f" — previsão: {dt_pgto_br}" if dt_pgto_br != "-" else ""
+                    linha_pgto = f"• *Valor a acertar:* {val_tot_txt}{extra_venc}"
 
                 if st_prod_m == "Pronta (Aguardando Retirada)":
                     msg_pronta = (
@@ -1233,8 +1271,9 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
 
             mapa_abertos = {}
             for _, r in df_fin_aberto.iterrows():
+                dt_pgto_rot = formatar_data_br(r.get("Data_Pagamento", ""))
                 rotulo = (
-                    f"{r['ID']} | {r['Data']} | {r['Contratante_Cliente']} "
+                    f"{r['ID']} | Pgto: {dt_pgto_rot} | {r['Contratante_Cliente']} "
                     f"({r['Categoria_Servico']}) — {r['Valor_Total']} [{r['Status_Pagamento']}]"
                 )
                 mapa_abertos[rotulo] = r
@@ -1249,10 +1288,6 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                 else:
                     novo_status_sel = st.selectbox("Novo Status Financeiro", ["Pago", "Pendente"])
 
-                atualizar_data = st.checkbox(
-                    "Atualizar a data para o dia em que o dinheiro entrou/saiu do caixa (entra no fechamento do mês atual)",
-                    value=True,
-                )
                 c_dt, c_ob = st.columns([1, 2])
                 data_baixa = c_dt.date_input("Data do Recebimento / Pagamento", value=date.today())
                 obs_baixa = c_ob.text_input(
@@ -1265,8 +1300,9 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                         mod_atelie.atualizar_status_atelie(
                             atl_id=str(reg_sel["ID"]).strip(),
                             novo_status=novo_status_sel,
-                            data_efetiva=data_baixa if atualizar_data else None,
+                            data_efetiva=None,
                             observacao_extra=obs_baixa,
+                            data_pagamento=data_baixa,
                         )
                         st.success(f"Status financeiro de {reg_sel['ID']} atualizado para '{novo_status_sel}'!")
                         st.rerun()
@@ -1288,9 +1324,8 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
 
             st.subheader("📅 Fechamento Semanal por Funcionária")
             st.caption(
-                "Calcula automaticamente conforme o regime cadastrado na Admin_Equipe: desconta a cota "
-                "proporcional do gasto fixo ((Gasto Fixo ÷ Dias do Mês) × Dias da Semana) e limita a retirada "
-                "ao teto proporcional às horas/dias trabalhados na semana (sem distribuir lucros antes da reserva)."
+                "Desconta a cota proporcional do gasto fixo ((Gasto Fixo ÷ Dias do Mês) × Dias da Semana) e "
+                "compensa as horas trabalhadas no período: só gera hora extra quando o total semanal ultrapassa a meta semanal."
             )
 
             hoje_sem = date.today()
@@ -1304,11 +1339,13 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                 cs1, cs2 = st.columns(2)
                 dt_ini_sem = cs1.date_input("Início da Semana", value=segunda_atual, key="sem_ini_mob")
                 dt_fim_sem = cs2.date_input("Fim da Semana", value=domingo_atual, key="sem_fim_mob")
+                meta_sem_h = st.number_input("Meta Semanal (h)", min_value=1.0, max_value=70.0, value=40.0, step=2.0, key="sem_meta_mob")
             else:
-                cs1, cs2, cs3 = st.columns([1.5, 1, 1])
+                cs1, cs2, cs3, cs4 = st.columns([1.4, 1.0, 1.0, 1.0])
                 colab_sem = cs1.selectbox("Funcionária", nomes_ativos, index=idx_colab_sem, key="sem_colab_desk")
                 dt_ini_sem = cs2.date_input("Início da Semana", value=segunda_atual, key="sem_ini_desk")
                 dt_fim_sem = cs3.date_input("Fim da Semana", value=domingo_atual, key="sem_fim_desk")
+                meta_sem_h = cs4.number_input("Meta Semanal (h)", min_value=1.0, max_value=70.0, value=40.0, step=2.0, key="sem_meta_desk")
 
             if dt_fim_sem < dt_ini_sem:
                 st.warning("A data final da semana deve ser igual ou posterior à data inicial.")
@@ -1317,6 +1354,7 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                     data_inicio=dt_ini_sem,
                     data_fim=dt_fim_sem,
                     colaborador=colab_sem,
+                    meta_horas_semana=float(meta_sem_h),
                 )
 
                 # Fallback automático caso modulo_atelie_admin.py ainda esteja na versão anterior no GitHub
@@ -1341,8 +1379,10 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
 
                     eh_pro_fb = reg_txt_fb.lower() in ("pró-labore", "pro-labore", "prolabore")
                     v_hora_fb = round(base_m_fb / meta_h_fb, 2)
-                    h_norm_fb = float(rel_sem.get("horas_normais", 0.0))
-                    teto_sem_fb = round((base_m_fb / meta_h_fb) * h_norm_fb, 2)
+                    h_brutas_fb = float(rel_sem.get("horas_normais", 0.0)) + float(rel_sem.get("horas_extras", 0.0))
+                    h_reg_fb = round(min(h_brutas_fb, float(meta_sem_h)), 2)
+                    h_ext_fb = round(max(0.0, h_brutas_fb - float(meta_sem_h)), 2)
+                    teto_sem_fb = round((base_m_fb / meta_h_fb) * h_reg_fb, 2)
                     rec_sem_fb = float(rel_sem.get("recebido_semana", 0.0))
                     fixo_sem_fb = float(rel_sem.get("custo_fixo_semana", 0.0))
                     ret_pagas_fb = float(rel_sem.get("retiradas_ja_pagas", 0.0))
@@ -1354,6 +1394,7 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                     rel_sem.setdefault("regime", reg_txt_fb)
                     rel_sem.setdefault("eh_prolabore", eh_pro_fb)
                     rel_sem.setdefault("meta_horas_mes", meta_h_fb)
+                    rel_sem.setdefault("meta_horas_semana", float(meta_sem_h))
                     rel_sem.setdefault("valor_base_mes", base_m_fb)
                     rel_sem.setdefault("valor_hora", v_hora_fb)
                     rel_sem.setdefault("dias_trabalhados_sem", 0)
@@ -1364,7 +1405,12 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                     rel_sem.setdefault("teto_horas_semana", teto_sem_fb)
                     rel_sem.setdefault("remuneracao_bruta_semana", rem_bruta_fb)
                     rel_sem.setdefault("retido_caixa_atelie", retido_fb)
-                    rel_sem.update({"disponivel_saque": disp_saque_fb})
+                    rel_sem.update({
+                        "horas_trabalhadas_sem": round(h_brutas_fb, 2),
+                        "horas_normais": h_reg_fb,
+                        "horas_extras": h_ext_fb,
+                        "disponivel_saque": disp_saque_fb,
+                    })
 
                 eh_prolabore = bool(rel_sem.get("eh_prolabore", False))
                 regime_txt = str(rel_sem.get("regime", "Pró-labore"))
@@ -1372,11 +1418,15 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                 teto_horas_sem = float(rel_sem.get("teto_horas_semana", 0.0))
                 retido_atelie = float(rel_sem.get("retido_caixa_atelie", 0.0))
                 caixa_liq_atelie = float(rel_sem.get("saldo_caixa_atelie_pos_fixo", 0.0))
+                h_trab_sem = float(rel_sem.get("horas_trabalhadas_sem", rel_sem.get("horas_normais", 0.0)))
+                h_reg_sem = float(rel_sem.get("horas_normais", 0.0))
+                h_ext_sem = float(rel_sem.get("horas_extras", 0.0))
+                meta_sem_val = float(rel_sem.get("meta_horas_semana", meta_sem_h))
 
                 st.caption(
                     f"Perfil detectado automaticamente na equipe: **{colab_sem}** • "
                     f"Regime: **{regime_txt}** • Base: **{formatar_brl(rel_sem.get('valor_base_mes', 0.0))}/mês** "
-                    f"({formatar_brl(valor_hora_ref)}/h)"
+                    f"({formatar_brl(valor_hora_ref)}/h) • Meta semanal: **{meta_sem_val:g}h**"
                 )
 
                 sm1, sm2, sm3, sm4 = st.columns(4)
@@ -1387,9 +1437,9 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                         f"Entrou {formatar_brl(rel_sem.get('recebido_atelie_semana', 0))} - Fixo {formatar_brl(rel_sem.get('custo_fixo_atelie_semana', 0))}",
                     )
                     sm2.metric(
-                        "Horas & Teto da Semana",
-                        f"{rel_sem.get('horas_normais', 0):.2f} h",
-                        f"Teto horas: {formatar_brl(teto_horas_sem)} ({formatar_brl(valor_hora_ref)}/h)",
+                        "Horas Regulares / Extras",
+                        f"{h_reg_sem:.2f} h",
+                        f"Total: {h_trab_sem:.2f}h | Extras: {h_ext_sem:.2f}h",
                     )
                     sm3.metric(
                         "Pró-labore Liberado (Saque)",
@@ -1409,14 +1459,14 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                     )
                 else:
                     sm1.metric(
-                        "Horas / Dias na Semana",
-                        f"{rel_sem.get('horas_normais', 0):.2f} h",
-                        f"+ {rel_sem.get('horas_extras', 0):.2f}h extra | {rel_sem.get('dias_trabalhados_sem', 0)} dia(s)",
+                        "Horas Regulares / Extras",
+                        f"{h_reg_sem:.2f} h",
+                        f"Total: {h_trab_sem:.2f}h | Extras: {h_ext_sem:.2f}h",
                     )
                     sm2.metric(
                         "Produção na Semana",
                         f"{rel_sem.get('pecas_concluidas', 0):g} pç",
-                        f"Valor/hora: {formatar_brl(valor_hora_ref)}/h",
+                        f"Dias: {rel_sem.get('dias_trabalhados_sem', 0)}d • {formatar_brl(valor_hora_ref)}/h",
                     )
                     sm3.metric(
                         "Teto pelas Horas Trabalhadas",
@@ -1445,9 +1495,9 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                     else ""
                 )
                 txt_extras = (
-                    f" (+ {rel_sem.get('horas_extras', 0):.2f}h extras)"
-                    if rel_sem.get("horas_extras", 0) > 0
-                    else ""
+                    f" ({h_ext_sem:.2f}h extras acima de {meta_sem_val:g}h)"
+                    if h_ext_sem > 0
+                    else f" (0,00h extras — abaixo/dentro de {meta_sem_val:g}h)"
                 )
 
                 if eh_prolabore:
@@ -1465,7 +1515,7 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                         if rel_sem.get("disponivel_saque", 0) > 0:
                             bloco_decisao_comp = (
                                 f"✅ *Seu Pró-labore disponível para retirada:* *{formatar_brl(rel_sem.get('disponivel_saque', 0))}*\n"
-                                f"_(Calculado pelas {rel_sem.get('horas_normais', 0):.2f}h trabalhadas × {formatar_brl(valor_hora_ref)}/h, limitado ao teto de 1 salário mínimo.)_\n\n"
+                                f"_(Calculado pelas {h_reg_sem:.2f}h regulares × {formatar_brl(valor_hora_ref)}/h, respeitando a compensação semanal e o teto de 1 salário mínimo.)_\n\n"
                                 f"Me confirma por aqui se você prefere *retirar esse pró-labore agora* ou *deixar acumulado para o fechamento do mês*! 😊"
                             )
                         else:
@@ -1484,7 +1534,7 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                             f"• *Cota gasto fixo ({rel_sem.get('dias_periodo', 0)} dias de {rel_sem.get('dias_mes_ref', 0)}):* - {formatar_brl(rel_sem.get('custo_fixo_atelie_semana', 0))}\n"
                             f"• *Saldo líquido do caixa na semana:* {formatar_brl(caixa_liq_atelie)}\n\n"
                             f"*2. DIVISÃO (PRÓ-LABORE × RESERVA DO ATELIÊ)*\n"
-                            f"• *Horas trabalhadas na semana:* {rel_sem.get('horas_normais', 0):.2f}h{txt_extras} | {rel_sem.get('pecas_concluidas', 0):g} peça(s)\n"
+                            f"• *Horas trabalhadas na semana:* {h_trab_sem:.2f}h{txt_extras} | {rel_sem.get('pecas_concluidas', 0):g} peça(s)\n"
                             f"• *Pró-labore referente às horas:* {formatar_brl(rel_sem.get('remuneracao_bruta_semana', 0))}\n"
                             f"{linha_ja_retirado}"
                             f"• *Fica no caixa / reserva do Ateliê:* *{formatar_brl(retido_atelie)}* _(para reserva de segurança, sem distribuição de lucros)_\n\n"
@@ -1505,7 +1555,7 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                         msg_semanal_wpp = (
                             f"Oi, *{colab_sem}*! Tudo bem? 🧵✨\n"
                             f"Segue o resumo das suas horas e pró-labore da semana (*{dt_ini_br} a {dt_fim_br}*):\n\n"
-                            f"• *Horas trabalhadas na semana:* {rel_sem.get('horas_normais', 0):.2f}h{txt_extras}\n"
+                            f"• *Horas trabalhadas na semana:* {h_trab_sem:.2f}h{txt_extras}\n"
                             f"• *Peças concluídas na semana:* {rel_sem.get('pecas_concluidas', 0):g} peça(s)\n"
                             f"• *Valor-hora (teto {formatar_brl(rel_sem.get('valor_base_mes', 0))} / {rel_sem.get('meta_horas_mes', 0):g}h):* {formatar_brl(valor_hora_ref)}/h\n"
                             f"• *Total referente às horas trabalhadas:* {formatar_brl(rel_sem.get('remuneracao_bruta_semana', 0))}\n"
@@ -1513,7 +1563,6 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                             f"{bloco_decisao_hrs}"
                         )
                 else:
-                    # Mensagem automática para funcionária (CLT / Diária / Por Hora)
                     if rel_sem.get("disponivel_saque", 0) > 0:
                         bloco_decisao_func = (
                             f"✅ *Valor disponível para receber esta semana:* *{formatar_brl(rel_sem.get('disponivel_saque', 0))}*\n\n"
@@ -1526,9 +1575,9 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                         )
 
                     detalhe_jornada = (
-                        f"{rel_sem.get('dias_trabalhados_sem', 0)} dia(s) trabalhado(s) ({rel_sem.get('horas_normais', 0):.2f}h)"
+                        f"{rel_sem.get('dias_trabalhados_sem', 0)} dia(s) trabalhado(s) ({h_trab_sem:.2f}h)"
                         if regime_txt == "Diária"
-                        else f"{rel_sem.get('horas_normais', 0):.2f}h{txt_extras}"
+                        else f"{h_trab_sem:.2f}h{txt_extras}"
                     )
 
                     msg_semanal_wpp = (
@@ -1641,7 +1690,7 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                 with st.container(border=True):
                     st.markdown(f"{icone} **{r.get('Contratante_Cliente', '')}** — **{r.get('Valor_Total', '')}** ({r.get('Status_Pagamento', '')})")
                     st.caption(
-                        f"{r.get('Data', '')} • {r.get('Categoria_Servico', '')} • "
+                        f"{r.get('Data', '')} • Pgto: {formatar_data_br(r.get('Data_Pagamento', '-'))} • {r.get('Categoria_Servico', '')} • "
                         f"Encomenda: {r.get('Status_Producao', '-')} • Entrega: {formatar_data_br(r.get('Data_Entrega', '-'))}"
                     )
         else:
@@ -1749,6 +1798,10 @@ elif pagina_selecionada == "🔐 Admin: Ponto & Fechamento":
 
     st.divider()
     st.subheader("Simulador e Auditoria de Fechamento Mensal")
+    st.caption(
+        "Com a compensação mensal, horas trabalhadas até a meta mensal (176h) somam como regulares; "
+        "apenas o que exceder a meta mensal entra como Hora Extra."
+    )
     meses_fecho = listar_meses_disponiveis(df_ponto)
     c_m1, c_m2, c_m3 = st.columns(3)
     mes_fecho = c_m1.selectbox("Mês para Apuração", meses_fecho)
@@ -1757,7 +1810,11 @@ elif pagina_selecionada == "🔐 Admin: Ponto & Fechamento":
 
     resultado = mod_atelie.calcular_fechamento_atelie(mes_fecho, colab_fecho, reserva_ant)
     r1, r2, r3, r4 = st.columns(4)
-    r1.metric("Horas Normais", f"{resultado['horas_normais']} h ({resultado['pct_meta_horas']}%)")
+    r1.metric(
+        "Horas Regulares (Mês)",
+        f"{resultado['horas_normais']} h ({resultado['pct_meta_horas']}%)",
+        f"Total mês: {resultado.get('horas_trabalhadas_mes', resultado['horas_normais']):.2f}h",
+    )
     r2.metric("Teto Proporcional", formatar_brl(resultado["teto_salario_proporcional"]))
     r3.metric(
         "Salário Liberado (Mês)",
@@ -1769,7 +1826,7 @@ elif pagina_selecionada == "🔐 Admin: Ponto & Fechamento":
     r4.metric(
         "Hora Extra Liberada",
         formatar_brl(resultado["pagamento_hora_extra_liberado"]),
-        "Liberada" if resultado["pode_pagar_hora_extra"] else "Bloqueada (Meta/Reserva)",
+        f"{resultado['horas_extras']:.2f}h extras • " + ("Liberada" if resultado["pode_pagar_hora_extra"] else "Bloqueada (Meta/Reserva)"),
     )
 
     if not df_ponto.empty:
