@@ -1,6 +1,6 @@
 import calendar
 from datetime import date, datetime, time, timedelta
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from conexao_sheets import (
     PlanilhaFinanceiraRepo,
@@ -22,6 +22,24 @@ STATUS_CONCLUIDOS = (
 )
 
 CATEGORIA_RETIRADA_SEMANAL = "Retirada Semanal / Pró-labore"
+
+CATEGORIAS_INSUMO_OPCOES = [
+    "Linhas & Fios",
+    "Aviamentos (Zíper/Botão/Elástico)",
+    "Tecidos & Entretelas",
+    "Agulhas & Peças de Máquina",
+    "Embalagens & Etiquetas",
+    "Outros Insumos",
+]
+
+UNIDADES_INSUMO_OPCOES = [
+    "unid",
+    "cone",
+    "metro",
+    "rolo",
+    "pacote",
+    "caixa",
+]
 
 
 def parse_data_planilha(valor: Any) -> Optional[date]:
@@ -56,7 +74,6 @@ def calcular_jornada_diaria(
     dt_ent = datetime.combine(base, entrada)
     dt_sai = datetime.combine(base, saida_final)
 
-    # Se ambos os campos de almoço estiverem em 00:00, considera automaticamente sem intervalo
     sem_almoco_efetivo = (
         not teve_almoco
         or (saida_almoco == time(0, 0) and volta_almoco == time(0, 0))
@@ -112,22 +129,6 @@ def _garantir_coluna_data_pagamento(ws) -> None:
         ws.update_cell(1, 16, "Data_Pagamento")
 
 
-def _mes_competencia_recebimento(row: list, data_iso: str) -> str:
-    """
-    Define o mês de competência financeiro do lançamento:
-    - Se houver Data_Pagamento preenchida (col P, índice 15), usa o mês da Data_Pagamento.
-    - Caso contrário, usa Mes_Ref (col C, índice 2) ou o mês de Data.
-    """
-    dt_pgto_raw = str(row[15]).strip() if len(row) > 15 else ""
-    dt_pgto = parse_data_planilha(dt_pgto_raw)
-    if dt_pgto is not None:
-        return dt_pgto.strftime("%Y-%m")
-    mes_col = str(row[2]).strip()[:7] if len(row) > 2 and str(row[2]).strip() else ""
-    if len(mes_col) == 7:
-        return mes_col
-    return extrair_mes_ref(data_iso)
-
-
 class ModuloAtelieAdmin:
     def __init__(self, repo: PlanilhaFinanceiraRepo):
         self.repo = repo
@@ -151,11 +152,7 @@ class ModuloAtelieAdmin:
         data_conclusao: Optional[date] = None,
         data_pagamento: Optional[date] = None,
     ) -> str:
-        """
-        Registra uma entrada de produção/encomenda ou saída operacional na aba Atelie_Producao_Caixa.
-        Grava também a coluna P (Data_Pagamento): se pago/recebido na data e sem data_pagamento
-        informada, assume data_mov; se a prazo (A Receber / Pendente), grava a data prevista/combinada.
-        """
+        """Registra uma entrada de produção/encomenda ou saída operacional na aba Atelie_Producao_Caixa."""
         data_iso = formatar_data_iso(data_mov)
         mes_ref = extrair_mes_ref(data_iso)
         self.repo.verificar_mes_aberto(mes_ref)
@@ -483,23 +480,22 @@ class ModuloAtelieAdmin:
         raise ValueError(f"Parâmetro '{chave_sistema}' não encontrado na Admin_Config.")
 
     # --------------------------------------------------------------------------
-    # 4. RELATÓRIO SEMANAL POR FUNCIONÁRIA (COM COMPENSAÇÃO DE HORAS)
+    # 4. RELATÓRIO SEMANAL POR FUNCIONÁRIA (META DINÂMICA PELOS DIAS TRABALHADOS)
     # --------------------------------------------------------------------------
     def calcular_relatorio_semanal_funcionario(
         self,
         data_inicio: date,
         data_fim: date,
         colaborador: str = "Daynna",
-        meta_horas_semana: float = 40.0,
+        meta_horas_semana: Optional[float] = None,
     ) -> Dict[str, Any]:
         """
         Calcula o relatório semanal automaticamente para qualquer colaboradora:
-        1. Desconta a cota proporcional do gasto fixo: (Gasto_Fixo_Mensal / Dias_Mes) * Dias_Semana.
-        2. Compensa as horas do período inteiro: só gera hora extra se o total de horas
-           trabalhadas na semana ultrapassar a meta semanal (ex.: 40h), evitando pagar extra
-           enquanto não atingir a carga regular semanal.
-        3. Separa o que é Pró-labore/Salário liberado na semana do que fica retido no
-           caixa/reserva do Ateliê.
+        1. Se meta_horas_semana for None, calcula automaticamente pelos dias trabalhados
+           no ponto dentro da semana: Dias_Trabalhados_Semana * (Meta_Horas_Mes / 22).
+        2. Desconta a cota proporcional do gasto fixo: (Gasto_Fixo_Mensal / Dias_Mes) * Dias_Semana.
+        3. Compensa as horas do período inteiro: só gera hora extra se o total de horas
+           trabalhadas na semana ultrapassar a meta calculada pelos dias trabalhados.
         """
         if data_fim < data_inicio:
             raise ValueError("A data final deve ser igual ou posterior à data inicial.")
@@ -536,6 +532,7 @@ class ModuloAtelieAdmin:
 
         eh_prolabore = regime.strip().lower() in ("pró-labore", "pro-labore", "prolabore")
         valor_hora = round(valor_base_mes / meta_horas_mes, 4) if meta_horas_mes > 0 else 0.0
+        jornada_diaria_ref = round(meta_horas_mes / 22.0, 2) if meta_horas_mes > 0 else 8.0
 
         dias_periodo = (data_fim - data_inicio).days + 1
         dias_mes_ref = calendar.monthrange(data_inicio.year, data_inicio.month)[1]
@@ -617,7 +614,13 @@ class ModuloAtelieAdmin:
         horas_brutas_sem = round(horas_brutas_sem, 2)
         dias_trabalhados_sem = len(datas_trabalhadas_sem)
 
-        meta_sem = max(0.0, float(meta_horas_semana))
+        if meta_horas_semana is None:
+            meta_sem = round(dias_trabalhados_sem * jornada_diaria_ref, 2)
+            origem_meta_sem = f"{dias_trabalhados_sem} dia(s) × {jornada_diaria_ref:g}h/dia"
+        else:
+            meta_sem = max(0.0, float(meta_horas_semana))
+            origem_meta_sem = "Manual"
+
         horas_regulares_sem = round(min(horas_brutas_sem, meta_sem), 2) if meta_sem > 0 else horas_brutas_sem
         horas_extras_compensadas_sem = round(max(0.0, horas_brutas_sem - meta_sem), 2) if meta_sem > 0 else 0.0
 
@@ -651,7 +654,9 @@ class ModuloAtelieAdmin:
             "eh_prolabore": eh_prolabore,
             "qtd_ativos": qtd_ativos,
             "meta_horas_mes": round(meta_horas_mes, 2),
+            "jornada_diaria_ref": jornada_diaria_ref,
             "meta_horas_semana": round(meta_sem, 2),
+            "origem_meta_sem": origem_meta_sem,
             "valor_base_mes": round(valor_base_mes, 2),
             "valor_hora": round(valor_hora, 2),
             "dias_periodo": dias_periodo,
@@ -681,7 +686,481 @@ class ModuloAtelieAdmin:
         }
 
     # --------------------------------------------------------------------------
-    # 5. APURAÇÃO MENSAL, PRODUTIVIDADE DIÁRIA E TRAVAS DO ATELIÊ
+    # 5. ESTOQUE & INSUMOS DO ATELIÊ (Atelie_Estoque_Insumos)
+    # --------------------------------------------------------------------------
+    def _garantir_aba_estoque(self):
+        """Retorna a worksheet Atelie_Estoque_Insumos, criando cabeçalhos se necessário."""
+        cabecalhos = [
+            "ID_Mov",
+            "Data",
+            "Mes_Ref",
+            "Tipo_Movimento",
+            "Insumo",
+            "Categoria_Insumo",
+            "Unidade",
+            "Quantidade",
+            "Custo_Unitario",
+            "Custo_Total",
+            "Pedido_Ref",
+            "Estoque_Minimo",
+            "Observacao",
+        ]
+        try:
+            ws = self.repo.sheet.worksheet("Atelie_Estoque_Insumos")
+        except Exception:
+            ws = self.repo.sheet.add_worksheet(title="Atelie_Estoque_Insumos", rows=500, cols=13)
+            ws.update("A1:M1", [cabecalhos])
+            return ws
+
+        cab_atual = ws.row_values(1)
+        if not cab_atual or str(cab_atual[0]).strip() == "":
+            ws.update("A1:M1", [cabecalhos])
+        return ws
+
+    def registrar_movimento_estoque(
+        self,
+        data_mov: date,
+        tipo_movimento: str,
+        insumo: str,
+        categoria_insumo: str,
+        unidade: str,
+        quantidade: float,
+        custo_unitario: float = 0.0,
+        pedido_ref: str = "-",
+        estoque_minimo: float = 0.0,
+        observacao: str = "",
+        lancar_saida_caixa: bool = False,
+        fornecedor: str = "Armarinho / Fornecedor",
+        status_pagamento_caixa: str = "Pago",
+    ) -> Tuple[str, Optional[str]]:
+        """
+        Registra entrada (compra), consumo/uso ou ajuste na aba Atelie_Estoque_Insumos.
+        Se lancar_saida_caixa=True em uma compra, lança também a saída financeira no Ateliê.
+        """
+        if not insumo.strip():
+            raise ValueError("Informe o nome do insumo.")
+        if quantidade <= 0:
+            raise ValueError("A quantidade deve ser maior que zero.")
+
+        data_iso = formatar_data_iso(data_mov)
+        mes_ref = extrair_mes_ref(data_iso)
+        self.repo.verificar_mes_aberto(mes_ref)
+
+        self._garantir_aba_estoque()
+        novo_id, linha = self.repo.gerar_proximo_id("Atelie_Estoque_Insumos", "EST")
+
+        qtd_val = round(float(quantidade), 3)
+        unit_val = round(float(custo_unitario), 2)
+        ped_str = pedido_ref.strip() if pedido_ref.strip() else "-"
+
+        mapa = {
+            "A": novo_id,
+            "B": data_iso,
+            "C": mes_ref,
+            "D": tipo_movimento,
+            "E": insumo.strip(),
+            "F": categoria_insumo,
+            "G": unidade,
+            "H": qtd_val,
+            "I": unit_val,
+            "J": f'=SE(A{linha}="";"";H{linha}*I{linha})',
+            "K": ped_str,
+            "L": round(float(estoque_minimo), 2),
+            "M": observacao.strip(),
+        }
+        self.repo.atualizar_celulas_linha("Atelie_Estoque_Insumos", linha, mapa)
+
+        atl_id_gerado = None
+        if lancar_saida_caixa and tipo_movimento == "Compra / Entrada" and (qtd_val * unit_val) > 0:
+            obs_caixa = f"[{novo_id}] {insumo.strip()} ({qtd_val:g} {unidade})"
+            if observacao.strip():
+                obs_caixa += f" | {observacao.strip()}"
+            atl_id_gerado = self.lancar_atelie(
+                data_mov=data_mov,
+                movimento="Saída",
+                categoria_servico="Insumos / Aviamentos",
+                contratante=fornecedor.strip() or "Fornecedor de Insumos",
+                qtd_pecas=qtd_val,
+                valor_unitario=unit_val,
+                status_pagamento=status_pagamento_caixa,
+                observacao=obs_caixa,
+                data_pagamento=data_mov if status_pagamento_caixa == "Pago" else None,
+            )
+
+        return novo_id, atl_id_gerado
+
+    def resumir_estoque_insumos(self, mes_ref: Optional[str] = None) -> Dict[str, Any]:
+        """Consolida saldo atual de cada insumo, alertas de reposição e consumo no mês."""
+        try:
+            df_est = self.repo.ler_aba_df("Atelie_Estoque_Insumos")
+        except Exception:
+            df_est = None
+
+        if df_est is None or df_est.empty:
+            return {
+                "itens": [],
+                "custo_compras_mes": 0.0,
+                "custo_consumo_mes": 0.0,
+                "itens_em_alerta": 0,
+                "valor_total_estoque": 0.0,
+            }
+
+        saldos: Dict[str, Dict[str, Any]] = {}
+        custo_compras_mes = 0.0
+        custo_consumo_mes = 0.0
+
+        for _, r in df_est.iterrows():
+            nome = str(r.get("Insumo", "")).strip()
+            if not nome:
+                continue
+            chave = nome.lower()
+            tipo = str(r.get("Tipo_Movimento", "")).strip()
+            cat = str(r.get("Categoria_Insumo", "Outros Insumos")).strip()
+            unid = str(r.get("Unidade", "unid")).strip()
+            qtd = parse_brl_float(r.get("Quantidade", 0))
+            custo_u = parse_brl_float(r.get("Custo_Unitario", 0))
+            custo_t = parse_brl_float(r.get("Custo_Total", 0))
+            if custo_t <= 0 and qtd > 0 and custo_u > 0:
+                custo_t = round(qtd * custo_u, 2)
+            est_min = parse_brl_float(r.get("Estoque_Minimo", 0))
+            m_row = str(r.get("Mes_Ref", "")).strip()[:7]
+
+            if chave not in saldos:
+                saldos[chave] = {
+                    "Insumo": nome,
+                    "Categoria": cat,
+                    "Unidade": unid,
+                    "Entradas": 0.0,
+                    "Consumo_Total": 0.0,
+                    "Consumo_Mes": 0.0,
+                    "Custo_Consumo_Mes": 0.0,
+                    "Saldo_Atual": 0.0,
+                    "Ultimo_Custo_Unit": custo_u,
+                    "Estoque_Minimo": est_min,
+                }
+
+            item = saldos[chave]
+            if est_min > 0:
+                item["Estoque_Minimo"] = est_min
+            if custo_u > 0:
+                item["Ultimo_Custo_Unit"] = custo_u
+            if unid:
+                item["Unidade"] = unid
+            if cat:
+                item["Categoria"] = cat
+
+            if tipo == "Compra / Entrada":
+                item["Entradas"] += qtd
+                item["Saldo_Atual"] += qtd
+                if mes_ref and m_row == mes_ref:
+                    custo_compras_mes += custo_t
+            elif tipo == "Consumo / Uso":
+                item["Consumo_Total"] += qtd
+                item["Saldo_Atual"] -= qtd
+                custo_efetivo_uso = custo_t if custo_t > 0 else round(qtd * item["Ultimo_Custo_Unit"], 2)
+                if mes_ref and m_row == mes_ref:
+                    item["Consumo_Mes"] += qtd
+                    item["Custo_Consumo_Mes"] += custo_efetivo_uso
+                    custo_consumo_mes += custo_efetivo_uso
+            elif tipo == "Ajuste (+)":
+                item["Saldo_Atual"] += qtd
+            elif tipo == "Ajuste (-)":
+                item["Saldo_Atual"] -= qtd
+
+        lista_itens: List[Dict[str, Any]] = []
+        itens_em_alerta = 0
+        valor_total_estoque = 0.0
+
+        for item in saldos.values():
+            saldo = round(item["Saldo_Atual"], 3)
+            minimo = round(item["Estoque_Minimo"], 3)
+            val_est = round(max(0.0, saldo) * item["Ultimo_Custo_Unit"], 2)
+            valor_total_estoque += val_est
+
+            if saldo <= 0:
+                status_est = "🔴 Zerado"
+                itens_em_alerta += 1
+            elif minimo > 0 and saldo <= minimo:
+                status_est = "🟠 Repor (Baixo)"
+                itens_em_alerta += 1
+            else:
+                status_est = "🟢 OK"
+
+            lista_itens.append(
+                {
+                    "Status": status_est,
+                    "Insumo": item["Insumo"],
+                    "Categoria": item["Categoria"],
+                    "Unidade": item["Unidade"],
+                    "Saldo_Atual": saldo,
+                    "Estoque_Minimo": minimo,
+                    "Ultimo_Custo_Unit": round(item["Ultimo_Custo_Unit"], 2),
+                    "Valor_Em_Estoque": val_est,
+                    "Consumo_Mes": round(item["Consumo_Mes"], 3),
+                    "Custo_Consumo_Mes": round(item["Custo_Consumo_Mes"], 2),
+                    "Consumo_Total": round(item["Consumo_Total"], 3),
+                }
+            )
+
+        lista_itens.sort(key=lambda x: (0 if x["Status"].startswith("🔴") else (1 if x["Status"].startswith("🟠") else 2), x["Insumo"]))
+
+        return {
+            "itens": lista_itens,
+            "custo_compras_mes": round(custo_compras_mes, 2),
+            "custo_consumo_mes": round(custo_consumo_mes, 2),
+            "itens_em_alerta": itens_em_alerta,
+            "valor_total_estoque": round(valor_total_estoque, 2),
+        }
+
+    # --------------------------------------------------------------------------
+    # 6. AUDITORIA COMPLETA E DADOS ANALÍTICOS PARA GRÁFICOS DO ADMINISTRADOR
+    # --------------------------------------------------------------------------
+    def gerar_auditoria_administrativa(self, mes_ref: str) -> Dict[str, Any]:
+        """
+        Gera indicadores gerenciais, tabelas para gráficos e alertas de auditoria
+        para o administrador acompanhar equipe, categorias, insumos e saúde do caixa.
+        """
+        config = self.repo.carregar_config()
+        df_atl = self.repo.ler_aba_df("Atelie_Producao_Caixa")
+        df_ponto = self.repo.ler_aba_df("Admin_Ponto_Diario")
+        df_equipe = self.repo.ler_aba_df("Admin_Equipe")
+
+        hoje = date.today()
+        alertas: List[Dict[str, str]] = []
+
+        nomes_colab: List[str] = []
+        mapa_equipe: Dict[str, Dict[str, Any]] = {}
+        if not df_equipe.empty and "Nome" in df_equipe.columns:
+            for _, r in df_equipe.iterrows():
+                nome = str(r.get("Nome", "")).strip()
+                if not nome:
+                    continue
+                nomes_colab.append(nome)
+                m_h = parse_brl_float(r.get("Meta_Horas_Mes", 176)) or 176.0
+                v_b = parse_brl_float(r.get("Valor_Base_Mes", 1621)) or 1621.0
+                mapa_equipe[nome] = {
+                    "regime": str(r.get("Regime", "Pró-labore")).strip(),
+                    "status": str(r.get("Status", "Ativo")).strip(),
+                    "meta_horas": m_h,
+                    "valor_base": v_b,
+                    "valor_hora": round(v_b / m_h, 2) if m_h > 0 else 0.0,
+                }
+        if not nomes_colab:
+            nomes_colab = ["Daynna"]
+            mapa_equipe["Daynna"] = {
+                "regime": "Pró-labore",
+                "status": "Ativo",
+                "meta_horas": 176.0,
+                "valor_base": 1621.0,
+                "valor_hora": 9.21,
+            }
+
+        rendimento_equipe: List[Dict[str, Any]] = []
+        for nome in nomes_colab:
+            info_eq = mapa_equipe[nome]
+            prod = self.calcular_produtividade_equipe(mes_ref, nome)
+            fecho = self.calcular_fechamento_atelie(mes_ref, nome)
+            horas_tot = float(fecho.get("horas_trabalhadas_mes", 0.0))
+            custo_rem = float(fecho.get("salario_liberado", 0.0))
+            val_prod = float(prod.get("valor_produzido", 0.0))
+            retorno_por_real = round(val_prod / custo_rem, 2) if custo_rem > 0 else 0.0
+
+            if horas_tot > 0 or val_prod > 0 or info_eq["status"] == "Ativo":
+                rendimento_equipe.append(
+                    {
+                        "Colaboradora": nome,
+                        "Regime": info_eq["regime"],
+                        "Dias_Trabalhados": prod["dias_trabalhados"],
+                        "Horas_Totais": horas_tot,
+                        "Horas_Regulares": fecho["horas_normais"],
+                        "Horas_Extras": fecho["horas_extras"],
+                        "Pecas_Concluidas": prod["pecas_concluidas"],
+                        "Media_Pecas_Dia": prod["media_pecas_dia"],
+                        "Pecas_Por_Hora": prod["pecas_por_hora"],
+                        "Valor_Produzido_RS": val_prod,
+                        "Remuneracao_Liberada_RS": custo_rem,
+                        "Retorno_Por_Real_Pago": retorno_por_real,
+                    }
+                )
+
+        cat_mes: Dict[str, Dict[str, Any]] = {}
+        cat_geral: Dict[str, Dict[str, Any]] = {}
+
+        if not df_atl.empty:
+            for _, r in df_atl.iterrows():
+                atl_id = str(r.get("ID", "")).strip()
+                mov = str(r.get("Movimento", "")).strip()
+                cat = str(r.get("Categoria_Servico", "Outros")).strip() or "Outros"
+                cli = str(r.get("Contratante_Cliente", "")).strip()
+                qtd = parse_brl_float(r.get("Qtd_Pecas", 0))
+                tot = parse_brl_float(r.get("Valor_Total", 0))
+                st_fin = str(r.get("Status_Pagamento", "")).strip()
+                st_prod = str(r.get("Status_Producao", "")).strip()
+                dt_iso = str(r.get("Data", "")).strip()
+                dt_ent = parse_data_planilha(r.get("Data_Entrega", ""))
+                dt_pgto = parse_data_planilha(r.get("Data_Pagamento", ""))
+                m_ref_row = str(r.get("Mes_Ref", "")).strip()[:7] or extrair_mes_ref(dt_iso)
+
+                if mov == "Entrada":
+                    for target_dict, cond in ((cat_geral, True), (cat_mes, m_ref_row == mes_ref)):
+                        if not cond:
+                            continue
+                        if cat not in target_dict:
+                            target_dict[cat] = {
+                                "Categoria": cat,
+                                "Qtd_Pedidos": 0,
+                                "Qtd_Pecas": 0.0,
+                                "Faturamento_Total": 0.0,
+                                "Recebido": 0.0,
+                                "A_Receber": 0.0,
+                            }
+                        d = target_dict[cat]
+                        d["Qtd_Pedidos"] += 1
+                        d["Qtd_Pecas"] += qtd
+                        d["Faturamento_Total"] += tot
+                        if st_fin == "Recebido":
+                            d["Recebido"] += tot
+                        elif st_fin == "A Receber":
+                            d["A_Receber"] += tot
+
+                    if st_prod in ("A Fazer", "Em Produção") and dt_ent is not None and dt_ent < hoje:
+                        alertas.append(
+                            {
+                                "Severidade": "🔴 Crítico",
+                                "Tipo": "Encomenda Atrasada",
+                                "Referencia": f"{atl_id} ({cli})",
+                                "Detalhe": f"Prazo venceu em {dt_ent.strftime('%d/%m/%Y')} ({(hoje - dt_ent).days}d de atraso) — status: {st_prod}.",
+                            }
+                        )
+                    if st_prod == "Entregue" and st_fin == "A Receber":
+                        if dt_pgto is not None and dt_pgto < hoje:
+                            alertas.append(
+                                {
+                                    "Severidade": "🔴 Crítico",
+                                    "Tipo": "Recebimento Vencido (Já Entregue)",
+                                    "Referencia": f"{atl_id} ({cli})",
+                                    "Detalhe": f"Peça já entregue, mas R$ {tot:.2f} venceu em {dt_pgto.strftime('%d/%m/%Y')} e segue 'A Receber'.",
+                                }
+                            )
+                        elif dt_pgto is None:
+                            alertas.append(
+                                {
+                                    "Severidade": "🟡 Atenção",
+                                    "Tipo": "Entregue sem Data de Pagamento",
+                                    "Referencia": f"{atl_id} ({cli})",
+                                    "Detalhe": f"Peça entregue com R$ {tot:.2f} 'A Receber', mas sem Data_Pagamento prevista preenchida.",
+                                }
+                            )
+                    if tot <= 0:
+                        alertas.append(
+                            {
+                                "Severidade": "🟡 Atenção",
+                                "Tipo": "Lançamento Zerado",
+                                "Referencia": f"{atl_id} ({cli})",
+                                "Detalhe": "Valor_Total está R$ 0,00. Verifique quantidade e valor unitário.",
+                            }
+                        )
+
+        def finalizar_categorias(mapa_cat: Dict[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
+            saida = []
+            for d in mapa_cat.values():
+                peds = d["Qtd_Pedidos"]
+                pcs = d["Qtd_Pecas"]
+                fat = round(d["Faturamento_Total"], 2)
+                saida.append(
+                    {
+                        "Categoria": d["Categoria"],
+                        "Qtd_Pedidos": peds,
+                        "Qtd_Pecas": round(pcs, 1),
+                        "Faturamento_Total": fat,
+                        "Recebido": round(d["Recebido"], 2),
+                        "A_Receber": round(d["A_Receber"], 2),
+                        "Ticket_Medio_Pedido": round(fat / peds, 2) if peds > 0 else 0.0,
+                        "Valor_Medio_Peca": round(fat / pcs, 2) if pcs > 0 else 0.0,
+                    }
+                )
+            saida.sort(key=lambda x: x["Faturamento_Total"], reverse=True)
+            return saida
+
+        if not df_ponto.empty:
+            datas_vistas = set()
+            for _, p in df_ponto.iterrows():
+                colab_p = str(p.get("Colaborador", "")).strip()
+                dt_p = str(p.get("Data", "")).strip()[:10]
+                h_n = parse_brl_float(p.get("Horas_Normais", 0))
+                h_e = parse_brl_float(p.get("Horas_Extras", 0))
+                tot_h = h_n + h_e
+                chave_dup = (colab_p, dt_p)
+                if dt_p and chave_dup in datas_vistas:
+                    alertas.append(
+                        {
+                            "Severidade": "🔴 Crítico",
+                            "Tipo": "Ponto Duplicado no Mesmo Dia",
+                            "Referencia": f"{colab_p} em {dt_p}",
+                            "Detalhe": "Existem dois registros de ponto para a mesma colaboradora nesta data.",
+                        }
+                    )
+                datas_vistas.add(chave_dup)
+                if tot_h > 11.0:
+                    alertas.append(
+                        {
+                            "Severidade": "🟡 Atenção",
+                            "Tipo": "Jornada Diária Elevada",
+                            "Referencia": f"{colab_p} em {dt_p}",
+                            "Detalhe": f"Total registrado de {tot_h:.2f}h no dia. Confira os horários de entrada e saída.",
+                        }
+                    )
+
+        resumo_est = self.resumir_estoque_insumos(mes_ref=mes_ref)
+        for item_est in resumo_est["itens"]:
+            if item_est["Status"].startswith("🔴"):
+                alertas.append(
+                    {
+                        "Severidade": "🔴 Crítico",
+                        "Tipo": "Insumo Zerado no Estoque",
+                        "Referencia": item_est["Insumo"],
+                        "Detalhe": f"Saldo atual: {item_est['Saldo_Atual']:g} {item_est['Unidade']} (mínimo: {item_est['Estoque_Minimo']:g}).",
+                    }
+                )
+            elif item_est["Status"].startswith("🟠"):
+                alertas.append(
+                    {
+                        "Severidade": "🟡 Atenção",
+                        "Tipo": "Estoque Abaixo do Mínimo",
+                        "Referencia": item_est["Insumo"],
+                        "Detalhe": f"Saldo atual: {item_est['Saldo_Atual']:g} {item_est['Unidade']} (mínimo: {item_est['Estoque_Minimo']:g}).",
+                    }
+                )
+
+        fecho_principal = self.calcular_fechamento_atelie(mes_ref, nomes_colab[0])
+        total_remuneracao_mes = sum(x["Remuneracao_Liberada_RS"] for x in rendimento_equipe)
+        custo_insumos_mes = resumo_est["custo_consumo_mes"]
+        custo_fixo_ref = float(config.get("custo_fixo_atelie", 790.0))
+        fat_recebido_mes = fecho_principal["faturamento_recebido"]
+        resultado_liquido_real = round(
+            fat_recebido_mes - custo_fixo_ref - total_remuneracao_mes - custo_insumos_mes,
+            2,
+        )
+
+        return {
+            "mes_ref": mes_ref,
+            "rendimento_equipe": rendimento_equipe,
+            "categorias_mes": finalizar_categorias(cat_mes),
+            "categorias_geral": finalizar_categorias(cat_geral),
+            "estoque": resumo_est,
+            "alertas_auditoria": alertas,
+            "dre_resumo": {
+                "faturamento_recebido": fat_recebido_mes,
+                "faturamento_a_receber": fecho_principal["faturamento_a_receber"],
+                "custo_fixo": custo_fixo_ref,
+                "remuneracao_equipe": round(total_remuneracao_mes, 2),
+                "insumos_consumidos": custo_insumos_mes,
+                "resultado_liquido_real": resultado_liquido_real,
+            },
+        }
+
+    # --------------------------------------------------------------------------
+    # 7. APURAÇÃO MENSAL, PRODUTIVIDADE DIÁRIA E TRAVAS DO ATELIÊ
     # --------------------------------------------------------------------------
     def calcular_produtividade_equipe(
         self,
@@ -719,7 +1198,7 @@ class ModuloAtelieAdmin:
                     pedidos_fila += 1
                 elif st_prod in STATUS_CONCLUIDOS:
                     dt_conc = str(r.get("Data_Conclusao", "")).strip()
-                    mes_conc = extrair_mes_ref(dt_conc) if len(dt_conc) >= 7 else str(r.get("Mes_Ref", "")).strip()
+                    mes_conc = extrair_mes_ref(dt_conc) if len(dt_conc) >= 7 else str(r.get("Mes_Ref", "")).strip()[:7]
                     if mes_conc == mes_ref:
                         pecas_concluidas += qtd
                         valor_produzido += val_tot
@@ -845,7 +1324,6 @@ class ModuloAtelieAdmin:
         teto_prolabore = config.get("teto_prolabore_atelie", 1621.0)
         reserva_min = config.get("reserva_min_atelie", 2370.0)
 
-        # Compensação mensal: horas abaixo ou até meta_horas contam como regulares; excedente vira hora extra
         horas_normais = round(min(horas_brutas_mes, meta_horas), 2) if meta_horas > 0 else horas_brutas_mes
         horas_extras = round(max(0.0, horas_brutas_mes - meta_horas), 2) if meta_horas > 0 else 0.0
 

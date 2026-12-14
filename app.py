@@ -2,14 +2,18 @@ from datetime import date, datetime, time, timedelta
 import time as time_mod
 import streamlit as st
 import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
 from gspread.exceptions import APIError
 
 from conexao_sheets import PlanilhaFinanceiraRepo, parse_brl_float
 from modulo_casa_dividas import ModuloCasaDividas
 from modulo_arthur_metas import ModuloArthurMetas
 from modulo_atelie_admin import (
+    CATEGORIAS_INSUMO_OPCOES,
     ModuloAtelieAdmin,
     STATUS_PRODUCAO_OPCOES,
+    UNIDADES_INSUMO_OPCOES,
     calcular_jornada_diaria,
 )
 
@@ -166,6 +170,7 @@ paginas_publicas = [
 ]
 
 paginas_admin = [
+    "📊 Admin: Indicadores, Estoque & Auditoria",
     "🔐 Admin: Ponto & Fechamento",
     "⚙️ Admin: Regras, Equipe & Meses",
 ]
@@ -1310,22 +1315,14 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                         st.error(f"Erro ao atualizar status: {e}")
 
     # --------------------------------------------------------------------------
-    # SUB-ABA 4: RELATÓRIO SEMANAL POR FUNCIONÁRIA (EXCLUSIVO ADMINISTRADOR)
+    # SUB-ABA 4: RELATÓRIO SEMANAL POR FUNCIONÁRIA (META DINÂMICA POR DIAS)
     # --------------------------------------------------------------------------
     if tab_sem_atl is not None and st.session_state.admin_autenticado:
         with tab_sem_atl:
-            if not hasattr(mod_atelie, "calcular_relatorio_semanal_funcionario"):
-                st.cache_resource.clear()
-                st.error(
-                    "O arquivo 'modulo_atelie_admin.py' no GitHub ainda está desatualizado. "
-                    "Envie o 'modulo_atelie_admin.py' atualizado via git push e reinicie o app."
-                )
-                st.stop()
-
             st.subheader("📅 Fechamento Semanal por Funcionária")
             st.caption(
-                "Desconta a cota proporcional do gasto fixo ((Gasto Fixo ÷ Dias do Mês) × Dias da Semana) e "
-                "compensa as horas trabalhadas no período: só gera hora extra quando o total semanal ultrapassa a meta semanal."
+                "Calcula automaticamente a meta semanal pelos dias trabalhados no ponto (Dias × 8h/dia), "
+                "desconta a cota proporcional do gasto fixo e compensa as horas dentro da semana."
             )
 
             hoje_sem = date.today()
@@ -1339,13 +1336,33 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                 cs1, cs2 = st.columns(2)
                 dt_ini_sem = cs1.date_input("Início da Semana", value=segunda_atual, key="sem_ini_mob")
                 dt_fim_sem = cs2.date_input("Fim da Semana", value=domingo_atual, key="sem_fim_mob")
-                meta_sem_h = st.number_input("Meta Semanal (h)", min_value=1.0, max_value=70.0, value=40.0, step=2.0, key="sem_meta_mob")
+                modo_meta_sem = st.radio(
+                    "Cálculo da Meta Semanal",
+                    ["⚡ Automático (pelos dias trabalhados)", "✏️ Manual (informar horas)"],
+                    horizontal=True,
+                    key="sem_modo_meta_mob",
+                )
+                meta_sem_manual = (
+                    st.number_input("Meta Semanal Manual (h)", min_value=1.0, max_value=70.0, value=40.0, step=2.0, key="sem_meta_mob")
+                    if modo_meta_sem.startswith("✏️")
+                    else None
+                )
             else:
-                cs1, cs2, cs3, cs4 = st.columns([1.4, 1.0, 1.0, 1.0])
+                cs1, cs2, cs3, cs4 = st.columns([1.3, 1.0, 1.0, 1.4])
                 colab_sem = cs1.selectbox("Funcionária", nomes_ativos, index=idx_colab_sem, key="sem_colab_desk")
                 dt_ini_sem = cs2.date_input("Início da Semana", value=segunda_atual, key="sem_ini_desk")
                 dt_fim_sem = cs3.date_input("Fim da Semana", value=domingo_atual, key="sem_fim_desk")
-                meta_sem_h = cs4.number_input("Meta Semanal (h)", min_value=1.0, max_value=70.0, value=40.0, step=2.0, key="sem_meta_desk")
+                modo_meta_sem = cs4.radio(
+                    "Meta Semanal",
+                    ["⚡ Pelos dias trabalhados", "✏️ Manual"],
+                    horizontal=True,
+                    key="sem_modo_meta_desk",
+                )
+                meta_sem_manual = (
+                    st.number_input("Horas da Meta Semanal (h)", min_value=1.0, max_value=70.0, value=40.0, step=2.0, key="sem_meta_desk")
+                    if modo_meta_sem.startswith("✏️")
+                    else None
+                )
 
             if dt_fim_sem < dt_ini_sem:
                 st.warning("A data final da semana deve ser igual ou posterior à data inicial.")
@@ -1354,63 +1371,8 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                     data_inicio=dt_ini_sem,
                     data_fim=dt_fim_sem,
                     colaborador=colab_sem,
-                    meta_horas_semana=float(meta_sem_h),
+                    meta_horas_semana=meta_sem_manual,
                 )
-
-                # Fallback automático caso modulo_atelie_admin.py ainda esteja na versão anterior no GitHub
-                if "eh_prolabore" not in rel_sem or "valor_base_mes" not in rel_sem:
-                    st.warning(
-                        "⚠️ O arquivo `modulo_atelie_admin.py` no GitHub ainda está na versão anterior. "
-                        "Renomeie o arquivo baixado para **`modulo_atelie_admin.py`** (substituindo o antigo na pasta do projeto) e faça `git push`."
-                    )
-                    reg_eq_fb = None
-                    if df_equipe is not None and not df_equipe.empty and "Nome" in df_equipe.columns:
-                        m_eq = df_equipe[df_equipe["Nome"].astype(str).str.strip() == colab_sem.strip()]
-                        if not m_eq.empty:
-                            reg_eq_fb = m_eq.iloc[0]
-
-                    reg_txt_fb = str(reg_eq_fb.get("Regime", "Pró-labore")).strip() if reg_eq_fb is not None else "Pró-labore"
-                    meta_h_fb = parse_brl_float(reg_eq_fb.get("Meta_Horas_Mes", 176)) if reg_eq_fb is not None else 176.0
-                    base_m_fb = parse_brl_float(reg_eq_fb.get("Valor_Base_Mes", 1621)) if reg_eq_fb is not None else 1621.0
-                    if meta_h_fb <= 0:
-                        meta_h_fb = 176.0
-                    if base_m_fb <= 0:
-                        base_m_fb = 1621.0
-
-                    eh_pro_fb = reg_txt_fb.lower() in ("pró-labore", "pro-labore", "prolabore")
-                    v_hora_fb = round(base_m_fb / meta_h_fb, 2)
-                    h_brutas_fb = float(rel_sem.get("horas_normais", 0.0)) + float(rel_sem.get("horas_extras", 0.0))
-                    h_reg_fb = round(min(h_brutas_fb, float(meta_sem_h)), 2)
-                    h_ext_fb = round(max(0.0, h_brutas_fb - float(meta_sem_h)), 2)
-                    teto_sem_fb = round((base_m_fb / meta_h_fb) * h_reg_fb, 2)
-                    rec_sem_fb = float(rel_sem.get("recebido_semana", 0.0))
-                    fixo_sem_fb = float(rel_sem.get("custo_fixo_semana", 0.0))
-                    ret_pagas_fb = float(rel_sem.get("retiradas_ja_pagas", 0.0))
-                    caixa_liq_fb = round(rec_sem_fb - fixo_sem_fb, 2)
-                    rem_bruta_fb = round(min(max(0.0, caixa_liq_fb), teto_sem_fb), 2)
-                    disp_saque_fb = round(max(0.0, rem_bruta_fb - ret_pagas_fb), 2)
-                    retido_fb = round(max(0.0, caixa_liq_fb - max(rem_bruta_fb, ret_pagas_fb)), 2)
-
-                    rel_sem.setdefault("regime", reg_txt_fb)
-                    rel_sem.setdefault("eh_prolabore", eh_pro_fb)
-                    rel_sem.setdefault("meta_horas_mes", meta_h_fb)
-                    rel_sem.setdefault("meta_horas_semana", float(meta_sem_h))
-                    rel_sem.setdefault("valor_base_mes", base_m_fb)
-                    rel_sem.setdefault("valor_hora", v_hora_fb)
-                    rel_sem.setdefault("dias_trabalhados_sem", 0)
-                    rel_sem.setdefault("custo_fixo_atelie_semana", fixo_sem_fb)
-                    rel_sem.setdefault("recebido_atelie_semana", rec_sem_fb)
-                    rel_sem.setdefault("a_receber_atelie_semana", float(rel_sem.get("a_receber_semana", 0.0)))
-                    rel_sem.setdefault("saldo_caixa_atelie_pos_fixo", caixa_liq_fb)
-                    rel_sem.setdefault("teto_horas_semana", teto_sem_fb)
-                    rel_sem.setdefault("remuneracao_bruta_semana", rem_bruta_fb)
-                    rel_sem.setdefault("retido_caixa_atelie", retido_fb)
-                    rel_sem.update({
-                        "horas_trabalhadas_sem": round(h_brutas_fb, 2),
-                        "horas_normais": h_reg_fb,
-                        "horas_extras": h_ext_fb,
-                        "disponivel_saque": disp_saque_fb,
-                    })
 
                 eh_prolabore = bool(rel_sem.get("eh_prolabore", False))
                 regime_txt = str(rel_sem.get("regime", "Pró-labore"))
@@ -1421,12 +1383,12 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                 h_trab_sem = float(rel_sem.get("horas_trabalhadas_sem", rel_sem.get("horas_normais", 0.0)))
                 h_reg_sem = float(rel_sem.get("horas_normais", 0.0))
                 h_ext_sem = float(rel_sem.get("horas_extras", 0.0))
-                meta_sem_val = float(rel_sem.get("meta_horas_semana", meta_sem_h))
+                meta_sem_val = float(rel_sem.get("meta_horas_semana", 0.0))
+                origem_meta_txt = str(rel_sem.get("origem_meta_sem", ""))
 
                 st.caption(
-                    f"Perfil detectado automaticamente na equipe: **{colab_sem}** • "
-                    f"Regime: **{regime_txt}** • Base: **{formatar_brl(rel_sem.get('valor_base_mes', 0.0))}/mês** "
-                    f"({formatar_brl(valor_hora_ref)}/h) • Meta semanal: **{meta_sem_val:g}h**"
+                    f"Perfil: **{colab_sem}** ({regime_txt}) • Base: **{formatar_brl(rel_sem.get('valor_base_mes', 0.0))}/mês** "
+                    f"({formatar_brl(valor_hora_ref)}/h) • Meta semanal calculada: **{meta_sem_val:g}h** ({origem_meta_txt})"
                 )
 
                 sm1, sm2, sm3, sm4 = st.columns(4)
@@ -1437,7 +1399,7 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                         f"Entrou {formatar_brl(rel_sem.get('recebido_atelie_semana', 0))} - Fixo {formatar_brl(rel_sem.get('custo_fixo_atelie_semana', 0))}",
                     )
                     sm2.metric(
-                        "Horas Regulares / Extras",
+                        f"Horas Regulares ({origem_meta_txt})",
                         f"{h_reg_sem:.2f} h",
                         f"Total: {h_trab_sem:.2f}h | Extras: {h_ext_sem:.2f}h",
                     )
@@ -1459,7 +1421,7 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                     )
                 else:
                     sm1.metric(
-                        "Horas Regulares / Extras",
+                        f"Horas Regulares ({origem_meta_txt})",
                         f"{h_reg_sem:.2f} h",
                         f"Total: {h_trab_sem:.2f}h | Extras: {h_ext_sem:.2f}h",
                     )
@@ -1497,7 +1459,7 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                 txt_extras = (
                     f" ({h_ext_sem:.2f}h extras acima de {meta_sem_val:g}h)"
                     if h_ext_sem > 0
-                    else f" (0,00h extras — abaixo/dentro de {meta_sem_val:g}h)"
+                    else f" (0,00h extras — meta {meta_sem_val:g}h)"
                 )
 
                 if eh_prolabore:
@@ -1515,7 +1477,7 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                         if rel_sem.get("disponivel_saque", 0) > 0:
                             bloco_decisao_comp = (
                                 f"✅ *Seu Pró-labore disponível para retirada:* *{formatar_brl(rel_sem.get('disponivel_saque', 0))}*\n"
-                                f"_(Calculado pelas {h_reg_sem:.2f}h regulares × {formatar_brl(valor_hora_ref)}/h, respeitando a compensação semanal e o teto de 1 salário mínimo.)_\n\n"
+                                f"_(Calculado pelas {h_reg_sem:.2f}h regulares × {formatar_brl(valor_hora_ref)}/h, respeitando os {rel_sem.get('dias_trabalhados_sem', 0)} dias trabalhados e o teto de 1 salário mínimo.)_\n\n"
                                 f"Me confirma por aqui se você prefere *retirar esse pró-labore agora* ou *deixar acumulado para o fechamento do mês*! 😊"
                             )
                         else:
@@ -1534,7 +1496,7 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                             f"• *Cota gasto fixo ({rel_sem.get('dias_periodo', 0)} dias de {rel_sem.get('dias_mes_ref', 0)}):* - {formatar_brl(rel_sem.get('custo_fixo_atelie_semana', 0))}\n"
                             f"• *Saldo líquido do caixa na semana:* {formatar_brl(caixa_liq_atelie)}\n\n"
                             f"*2. DIVISÃO (PRÓ-LABORE × RESERVA DO ATELIÊ)*\n"
-                            f"• *Horas trabalhadas na semana:* {h_trab_sem:.2f}h{txt_extras} | {rel_sem.get('pecas_concluidas', 0):g} peça(s)\n"
+                            f"• *Horas trabalhadas ({rel_sem.get('dias_trabalhados_sem', 0)} dias):* {h_trab_sem:.2f}h{txt_extras} | {rel_sem.get('pecas_concluidas', 0):g} peça(s)\n"
                             f"• *Pró-labore referente às horas:* {formatar_brl(rel_sem.get('remuneracao_bruta_semana', 0))}\n"
                             f"{linha_ja_retirado}"
                             f"• *Fica no caixa / reserva do Ateliê:* *{formatar_brl(retido_atelie)}* _(para reserva de segurança, sem distribuição de lucros)_\n\n"
@@ -1555,10 +1517,10 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                         msg_semanal_wpp = (
                             f"Oi, *{colab_sem}*! Tudo bem? 🧵✨\n"
                             f"Segue o resumo das suas horas e pró-labore da semana (*{dt_ini_br} a {dt_fim_br}*):\n\n"
-                            f"• *Horas trabalhadas na semana:* {h_trab_sem:.2f}h{txt_extras}\n"
+                            f"• *Dias / Horas trabalhadas na semana:* {rel_sem.get('dias_trabalhados_sem', 0)} dia(s) | {h_trab_sem:.2f}h{txt_extras}\n"
                             f"• *Peças concluídas na semana:* {rel_sem.get('pecas_concluidas', 0):g} peça(s)\n"
                             f"• *Valor-hora (teto {formatar_brl(rel_sem.get('valor_base_mes', 0))} / {rel_sem.get('meta_horas_mes', 0):g}h):* {formatar_brl(valor_hora_ref)}/h\n"
-                            f"• *Total referente às horas trabalhadas:* {formatar_brl(rel_sem.get('remuneracao_bruta_semana', 0))}\n"
+                            f"• *Total referente às horas regulares:* {formatar_brl(rel_sem.get('remuneracao_bruta_semana', 0))}\n"
                             f"{linha_ja_retirado}\n"
                             f"{bloco_decisao_hrs}"
                         )
@@ -1577,15 +1539,15 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                     detalhe_jornada = (
                         f"{rel_sem.get('dias_trabalhados_sem', 0)} dia(s) trabalhado(s) ({h_trab_sem:.2f}h)"
                         if regime_txt == "Diária"
-                        else f"{h_trab_sem:.2f}h{txt_extras}"
+                        else f"{rel_sem.get('dias_trabalhados_sem', 0)} dia(s) | {h_trab_sem:.2f}h{txt_extras}"
                     )
 
                     msg_semanal_wpp = (
                         f"Oi, *{colab_sem}*! Tudo bem? 🧵✨\n"
                         f"Segue o resumo da sua semana no ateliê (*{dt_ini_br} a {dt_fim_br}*):\n\n"
-                        f"• *Horas trabalhadas na semana:* {detalhe_jornada}\n"
+                        f"• *Dias / Horas trabalhadas:* {detalhe_jornada}\n"
                         f"• *Peças concluídas na semana:* {rel_sem.get('pecas_concluidas', 0):g} peça(s)\n"
-                        f"• *Valor referente às horas trabalhadas:* {formatar_brl(rel_sem.get('remuneracao_bruta_semana', 0))}\n"
+                        f"• *Valor referente às horas regulares:* {formatar_brl(rel_sem.get('remuneracao_bruta_semana', 0))}\n"
                         f"{linha_ja_retirado}\n"
                         f"{bloco_decisao_func}"
                     )
@@ -1597,7 +1559,7 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
                 with st.container(border=True):
                     st.markdown(f"**💸 Registrar Retirada Semanal de {colab_sem} no Caixa**")
                     st.caption(
-                        "O valor sugerido já respeita o teto proporcional às horas trabalhadas na semana. "
+                        "O valor sugerido já respeita o teto proporcional às horas regulares trabalhadas na semana. "
                         "Ao confirmar, sai do caixa do Ateliê como 'Retirada Semanal / Pró-labore' (sem inflar os custos fixos)."
                     )
                     valor_sugerido_saque = rel_sem.get("disponivel_saque", 0) if rel_sem.get("disponivel_saque", 0) > 0 else 50.0
@@ -1698,7 +1660,358 @@ elif pagina_selecionada == "✂️ Ateliê (Produção & Caixa)":
 
 
 # ==============================================================================
-# PÁGINA 6 (ADMIN): PONTO DIÁRIO E FECHAMENTO SALARIAL
+# PÁGINA 6 (ADMIN): INDICADORES, GRÁFICOS, ESTOQUE E AUDITORIA GERENCIAL
+# ==============================================================================
+elif pagina_selecionada == "📊 Admin: Indicadores, Estoque & Auditoria":
+    st.header("📊 Painel Gerencial, Estoque & Auditoria do Ateliê")
+    st.caption("Visão exclusiva do administrador para acompanhar rendimento da equipe, rentabilidade por serviço, estoque de insumos e inconsistências.")
+
+    df_atl_ger = repo.ler_aba_df("Atelie_Producao_Caixa")
+    meses_ger = listar_meses_disponiveis(df_atl_ger)
+    mes_ger = st.selectbox("Mês de Análise Gerencial", meses_ger, key="sel_mes_gerencial")
+
+    aud = mod_atelie.gerar_auditoria_administrativa(mes_ger)
+    dre = aud["dre_resumo"]
+    est_info = aud["estoque"]
+    alertas_lista = aud["alertas_auditoria"]
+
+    d1, d2, d3, d4, d5 = st.columns(5)
+    d1.metric("Recebido no Caixa", formatar_brl(dre["faturamento_recebido"]), f"A receber: {formatar_brl(dre['faturamento_a_receber'])}")
+    d2.metric("Custo Fixo Base", formatar_brl(dre["custo_fixo"]))
+    d3.metric("Insumos Consumidos", formatar_brl(dre["insumos_consumidos"]), f"Compras mês: {formatar_brl(est_info['custo_compras_mes'])}")
+    d4.metric("Pró-labore / Salários", formatar_brl(dre["remuneracao_equipe"]))
+    d5.metric(
+        "Resultado Líquido Real",
+        formatar_brl(dre["resultado_liquido_real"]),
+        f"{len(alertas_lista)} alerta(s) na auditoria" if alertas_lista else "Sem pendências críticas",
+    )
+
+    st.divider()
+
+    titulo_tab_aud = (
+        f"🔍 Trilha de Auditoria ({len(alertas_lista)})"
+        if len(alertas_lista) > 0
+        else "🔍 Trilha de Auditoria (OK)"
+    )
+    titulo_tab_est = (
+        f"🧵 Estoque & Insumos ({est_info['itens_em_alerta']} alerta)"
+        if est_info["itens_em_alerta"] > 0
+        else "🧵 Estoque & Insumos"
+    )
+
+    tab_graficos, tab_estoque, tab_auditoria = st.tabs(
+        ["📈 Gráficos & Rentabilidade", titulo_tab_est, titulo_tab_aud]
+    )
+
+    # --------------------------------------------------------------------------
+    # SUB-ABA 1: GRÁFICOS DE RENDIMENTO DA EQUIPE, CATEGORIAS E INSUMOS
+    # --------------------------------------------------------------------------
+    with tab_graficos:
+        st.subheader("1. Rendimento e Eficiência da Equipe")
+        df_rend = pd.DataFrame(aud["rendimento_equipe"])
+        if df_rend.empty:
+            st.info("Nenhum dado de produção ou ponto registrado neste mês.")
+        else:
+            g1, g2 = st.columns(2)
+            with g1:
+                fig_horas = go.Figure()
+                fig_horas.add_bar(
+                    name="Horas Regulares",
+                    x=df_rend["Colaboradora"],
+                    y=df_rend["Horas_Regulares"],
+                    marker_color="#2E86AB",
+                    text=df_rend["Horas_Regulares"].map(lambda v: f"{v:.1f}h"),
+                    textposition="auto",
+                )
+                fig_horas.add_bar(
+                    name="Horas Extras (Acima Meta)",
+                    x=df_rend["Colaboradora"],
+                    y=df_rend["Horas_Extras"],
+                    marker_color="#F18F01",
+                    text=df_rend["Horas_Extras"].map(lambda v: f"{v:.1f}h"),
+                    textposition="auto",
+                )
+                fig_horas.update_layout(
+                    barmode="stack",
+                    title="Horas Regulares vs. Extras no Mês",
+                    yaxis_title="Horas",
+                    height=340,
+                    margin=dict(l=20, r=20, t=45, b=20),
+                )
+                st.plotly_chart(fig_horas, use_container_width=True)
+
+            with g2:
+                fig_roi = go.Figure()
+                fig_roi.add_bar(
+                    name="Valor Produzido (R$)",
+                    x=df_rend["Colaboradora"],
+                    y=df_rend["Valor_Produzido_RS"],
+                    marker_color="#2A9D8F",
+                    text=df_rend["Valor_Produzido_RS"].map(formatar_brl),
+                    textposition="auto",
+                )
+                fig_roi.add_bar(
+                    name="Pró-labore / Salário (R$)",
+                    x=df_rend["Colaboradora"],
+                    y=df_rend["Remuneracao_Liberada_RS"],
+                    marker_color="#E76F51",
+                    text=df_rend["Remuneracao_Liberada_RS"].map(formatar_brl),
+                    textposition="auto",
+                )
+                fig_roi.update_layout(
+                    barmode="group",
+                    title="Valor Produzido vs. Remuneração Liberada",
+                    yaxis_title="R$",
+                    height=340,
+                    margin=dict(l=20, r=20, t=45, b=20),
+                )
+                st.plotly_chart(fig_roi, use_container_width=True)
+
+            st.dataframe(df_rend, use_container_width=True, hide_index=True)
+
+        st.divider()
+        st.subheader("2. Categorias Mais Pedidas vs. Mais Rentáveis")
+        escopo_cat = st.radio(
+            "Escopo da Análise de Serviços",
+            [f"Mês Selecionado ({mes_ger})", "Acumulado Geral (Todos os Meses)"],
+            horizontal=True,
+            key="radio_escopo_cat",
+        )
+        lista_cat = aud["categorias_mes"] if escopo_cat.startswith("Mês") else aud["categorias_geral"]
+        df_cat = pd.DataFrame(lista_cat)
+
+        if df_cat.empty:
+            st.info("Nenhuma entrada de serviço registrada nesse período.")
+        else:
+            c_g1, c_g2 = st.columns(2)
+            with c_g1:
+                fig_fat_cat = px.bar(
+                    df_cat,
+                    x="Categoria",
+                    y="Faturamento_Total",
+                    color="Categoria",
+                    text=df_cat["Faturamento_Total"].map(formatar_brl),
+                    title="Faturamento Total por Categoria (Mais Rentáveis)",
+                )
+                fig_fat_cat.update_layout(
+                    showlegend=False,
+                    yaxis_title="Faturamento (R$)",
+                    xaxis_title="",
+                    height=350,
+                    margin=dict(l=20, r=20, t=45, b=20),
+                )
+                st.plotly_chart(fig_fat_cat, use_container_width=True)
+
+            with c_g2:
+                fig_ped_cat = px.pie(
+                    df_cat,
+                    names="Categoria",
+                    values="Qtd_Pedidos",
+                    hole=0.45,
+                    title="Participação por Quantidade de Pedidos (Mais Pedidas)",
+                )
+                fig_ped_cat.update_traces(textinfo="label+value+percent")
+                fig_ped_cat.update_layout(
+                    showlegend=False,
+                    height=350,
+                    margin=dict(l=20, r=20, t=45, b=20),
+                )
+                st.plotly_chart(fig_ped_cat, use_container_width=True)
+
+            st.dataframe(df_cat, use_container_width=True, hide_index=True)
+
+        st.divider()
+        st.subheader("3. Gastos e Consumo de Insumos")
+        df_est_graf = pd.DataFrame(est_info["itens"])
+        if df_est_graf.empty or df_est_graf["Custo_Consumo_Mes"].sum() <= 0:
+            st.info("Registre compras e consumos na aba '🧵 Estoque & Insumos' para visualizar o gráfico de gastos por insumo.")
+        else:
+            df_cons_ativo = df_est_graf[df_est_graf["Custo_Consumo_Mes"] > 0].sort_values("Custo_Consumo_Mes", ascending=True)
+            fig_ins = px.bar(
+                df_cons_ativo,
+                x="Custo_Consumo_Mes",
+                y="Insumo",
+                orientation="h",
+                color="Categoria",
+                text=df_cons_ativo["Custo_Consumo_Mes"].map(formatar_brl),
+                title=f"Custo de Insumos Consumidos em {mes_ger}",
+            )
+            fig_ins.update_layout(
+                xaxis_title="Custo Consumido (R$)",
+                yaxis_title="",
+                height=340,
+                margin=dict(l=20, r=20, t=45, b=20),
+            )
+            st.plotly_chart(fig_ins, use_container_width=True)
+
+    # --------------------------------------------------------------------------
+    # SUB-ABA 2: CONTROLE DE ESTOQUE & INSUMOS DO ATELIÊ
+    # --------------------------------------------------------------------------
+    with tab_estoque:
+        st.subheader("🧵 Controle de Estoque & Consumo de Insumos")
+        st.caption(
+            "Controle entradas (compras), baixas de consumo na produção e estoque mínimo de linhas, zíperes, botões, elásticos e embalagens."
+        )
+
+        e1, e2, e3, e4 = st.columns(4)
+        e1.metric("Itens Cadastrados", len(est_info["itens"]))
+        e2.metric("Alertas de Reposição", est_info["itens_em_alerta"])
+        e3.metric("Valor Parado em Estoque", formatar_brl(est_info["valor_total_estoque"]))
+        e4.metric(f"Consumo em {mes_ger}", formatar_brl(est_info["custo_consumo_mes"]))
+
+        if est_info["itens"]:
+            st.dataframe(pd.DataFrame(est_info["itens"]), use_container_width=True, hide_index=True)
+        else:
+            st.info("Nenhum insumo movimentado ainda. Use o formulário abaixo para registrar sua primeira compra ou saldo inicial.")
+
+        st.divider()
+        st.subheader("➕ Registrar Compra ou Consumo de Insumo")
+
+        itens_existentes = [x["Insumo"] for x in est_info["itens"]]
+        if "est_form_seq" not in st.session_state:
+            st.session_state.est_form_seq = 0
+        seq_est = st.session_state.est_form_seq
+
+        with st.container(border=True):
+            ec1, ec2, ec3, ec4 = st.columns([1.2, 1.4, 1.6, 1.0])
+            dt_est = ec1.date_input("Data", value=date.today(), key=f"est_dt_{seq_est}")
+            tipo_est = ec2.selectbox(
+                "Tipo de Movimento",
+                ["Compra / Entrada", "Consumo / Uso", "Ajuste (+)", "Ajuste (-)"],
+                key=f"est_tipo_{seq_est}",
+            )
+            cat_est = ec3.selectbox("Categoria do Insumo", CATEGORIAS_INSUMO_OPCOES, key=f"est_cat_{seq_est}")
+            unid_est = ec4.selectbox("Unidade", UNIDADES_INSUMO_OPCOES, key=f"est_unid_{seq_est}")
+
+            ec5, ec6 = st.columns([2, 1.5])
+            if itens_existentes:
+                opcao_item = ec5.selectbox(
+                    "Selecionar Insumo Existente (ou digite novo ao lado)",
+                    ["+ Digitar Novo Insumo"] + itens_existentes,
+                    key=f"est_sel_item_{seq_est}",
+                )
+            else:
+                opcao_item = "+ Digitar Novo Insumo"
+
+            nome_insumo_novo = ec6.text_input(
+                "Nome do Insumo",
+                value="" if opcao_item == "+ Digitar Novo Insumo" else opcao_item,
+                placeholder="Ex: Linha reta branca, Zíper 20cm...",
+                key=f"est_nome_{seq_est}",
+            )
+
+            ec7, ec8, ec9, ec10 = st.columns([1.0, 1.1, 1.1, 1.3])
+            qtd_est = ec7.number_input("Quantidade", min_value=0.01, value=1.0, step=1.0, key=f"est_qtd_{seq_est}")
+            custo_u_est = ec8.number_input(
+                "Custo Unitário (R$)",
+                min_value=0.0,
+                value=0.0,
+                step=1.0,
+                format="%.2f",
+                help="Na compra, informe o preço pago por unidade. No consumo, deixe 0 para usar o último custo unitário.",
+                key=f"est_custo_{seq_est}",
+            )
+            min_est = ec9.number_input(
+                "Estoque Mínimo",
+                min_value=0.0,
+                value=2.0,
+                step=1.0,
+                help="Gera alerta quando o saldo ficar igual ou abaixo deste valor.",
+                key=f"est_min_{seq_est}",
+            )
+            ped_ref_est = ec10.text_input(
+                "Pedido Ref. (opcional)",
+                placeholder="Ex: ATL-004",
+                key=f"est_ped_{seq_est}",
+            )
+
+            obs_est = st.text_input("Observação (opcional)", placeholder="Ex: Compra no Armarinho Central, lote camisa...", key=f"est_obs_{seq_est}")
+
+            lancar_caixa_est = False
+            forn_est = "Armarinho / Fornecedor"
+            st_pgto_est = "Pago"
+            if tipo_est == "Compra / Entrada":
+                cc1, cc2, cc3 = st.columns([1.8, 1.4, 1.0])
+                lancar_caixa_est = cc1.checkbox(
+                    "Lançar também como Saída ('Insumos / Aviamentos') no Caixa do Ateliê",
+                    value=True,
+                    key=f"est_caixa_{seq_est}",
+                )
+                forn_est = cc2.text_input("Fornecedor / Loja", value="Armarinho", key=f"est_forn_{seq_est}")
+                st_pgto_est = cc3.selectbox("Status Pgto", ["Pago", "Pendente"], key=f"est_st_pg_{seq_est}")
+
+            if st.button("💾 Salvar Movimento de Estoque", type="primary", use_container_width=True, key=f"est_btn_{seq_est}"):
+                nome_final_insumo = nome_insumo_novo.strip() if nome_insumo_novo.strip() else ("" if opcao_item == "+ Digitar Novo Insumo" else opcao_item)
+                if not nome_final_insumo:
+                    st.warning("Informe o nome do insumo.")
+                else:
+                    try:
+                        est_id, atl_gerado = mod_atelie.registrar_movimento_estoque(
+                            data_mov=dt_est,
+                            tipo_movimento=tipo_est,
+                            insumo=nome_final_insumo,
+                            categoria_insumo=cat_est,
+                            unidade=unid_est,
+                            quantidade=qtd_est,
+                            custo_unitario=custo_u_est,
+                            pedido_ref=ped_ref_est,
+                            estoque_minimo=min_est,
+                            observacao=obs_est,
+                            lancar_saida_caixa=lancar_caixa_est,
+                            fornecedor=forn_est,
+                            status_pagamento_caixa=st_pgto_est,
+                        )
+                        st.session_state.est_form_seq += 1
+                        msg_est = f"Movimento {est_id} registrado no estoque!"
+                        if atl_gerado:
+                            msg_est += f" Saída lançada no caixa sob {atl_gerado}."
+                        st.success(msg_est)
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Erro ao registrar estoque: {e}")
+
+        try:
+            df_est_hist = repo.ler_aba_df("Atelie_Estoque_Insumos")
+        except Exception:
+            df_est_hist = pd.DataFrame()
+
+        if not df_est_hist.empty:
+            st.subheader("Histórico de Movimentações de Estoque")
+            st.dataframe(df_est_hist.iloc[::-1], use_container_width=True, hide_index=True)
+
+    # --------------------------------------------------------------------------
+    # SUB-ABA 3: TRILHA DE AUDITORIA DO ADMINISTRADOR
+    # --------------------------------------------------------------------------
+    with tab_auditoria:
+        st.subheader("🔍 Auditoria Operacional e Financeira")
+        st.caption(
+            "Varredura automática sobre encomendas entregues sem pagamento, prazos atrasados, "
+            "ponto diário duplicado ou atípico e ruptura de estoque."
+        )
+
+        if not alertas_lista:
+            st.success("✅ Nenhuma inconsistência ou pendência crítica detectada pela auditoria!")
+        else:
+            st.warning(f"Foram encontrados **{len(alertas_lista)} ponto(s) de atenção** para revisão:")
+            st.dataframe(pd.DataFrame(alertas_lista), use_container_width=True, hide_index=True)
+
+        st.divider()
+        st.subheader("📋 Resumo DRE Gerencial do Ateliê")
+        df_dre = pd.DataFrame(
+            [
+                {"Linha Gerencial": "(+) Faturamento Recebido (Caixa Efetivo)", "Valor": formatar_brl(dre["faturamento_recebido"])},
+                {"Linha Gerencial": "(i) Faturamento A Receber no Mês (Provisionado)", "Valor": formatar_brl(dre["faturamento_a_receber"])},
+                {"Linha Gerencial": "(-) Custos Fixos & Manutenção Base", "Valor": formatar_brl(dre["custo_fixo"])},
+                {"Linha Gerencial": "(-) Insumos Consumidos na Produção", "Valor": formatar_brl(dre["insumos_consumidos"])},
+                {"Linha Gerencial": "(-) Pró-labore / Remuneração da Equipe", "Valor": formatar_brl(dre["remuneracao_equipe"])},
+                {"Linha Gerencial": "(=) Resultado Líquido Real (Pós-Custos, Insumos e Equipe)", "Valor": formatar_brl(dre["resultado_liquido_real"])},
+            ]
+        )
+        st.dataframe(df_dre, use_container_width=True, hide_index=True)
+
+
+# ==============================================================================
+# PÁGINA 7 (ADMIN): PONTO DIÁRIO E FECHAMENTO SALARIAL
 # ==============================================================================
 elif pagina_selecionada == "🔐 Admin: Ponto & Fechamento":
     st.header("🔐 Administração — Ponto Diário e Fechamento do Ateliê")
@@ -1839,7 +2152,7 @@ elif pagina_selecionada == "🔐 Admin: Ponto & Fechamento":
 
 
 # ==============================================================================
-# PÁGINA 7 (ADMIN): REGRAS, EQUIPE E BLOQUEIO DE MESES
+# PÁGINA 8 (ADMIN): REGRAS, EQUIPE E BLOQUEIO DE MESES
 # ==============================================================================
 elif pagina_selecionada == "⚙️ Admin: Regras, Equipe & Meses":
     st.header("⚙️ Administração — Parâmetros, Equipe e Trava de Meses")
